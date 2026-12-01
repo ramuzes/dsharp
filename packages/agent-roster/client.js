@@ -139,13 +139,14 @@ window.__ModuleLoader__.load({
       'card.incomplete': '填写角色名称与提示词后才能保存',
       'card.saveFailed': '保存失败',
       'card.deleteFailed': '删除失败',
-      'card.defaultModel': '默认模型',
-      'card.model.none': '不设默认模型',
+      'card.tier.cheap': '轻量模型',
+      'card.tier.standard': '标准模型',
+      'card.tier.high': '高阶模型',
+      'card.model.inherit': '继承会话模型',
+      'card.model.sameAsStandard': '与标准模型相同',
       'card.model.chip': '{provider} / {model}',
       'card.model.chip.effort': '{provider} / {model} · {effort}',
       'card.updatedAt': '更新于 {time}',
-      'card.highModel': '高阶模型',
-      'card.highModel.none': '未启用高阶',
       'card.reuse': '成员复用方式',
       'card.reuse.role': '按角色复用',
       'card.reuse.task': '按任务复用',
@@ -201,13 +202,14 @@ window.__ModuleLoader__.load({
       'card.incomplete': 'Fill in the role name and prompt to save',
       'card.saveFailed': 'Save failed',
       'card.deleteFailed': 'Delete failed',
-      'card.defaultModel': 'Default model',
-      'card.model.none': 'No default model',
+      'card.tier.cheap': 'Cheap model',
+      'card.tier.standard': 'Standard model',
+      'card.tier.high': 'High-tier model',
+      'card.model.inherit': 'Inherit the session model',
+      'card.model.sameAsStandard': 'Same as standard',
       'card.model.chip': '{provider} / {model}',
       'card.model.chip.effort': '{provider} / {model} \u00b7 {effort}',
       'card.updatedAt': 'Updated {time}',
-      'card.highModel': 'High-tier model',
-      'card.highModel.none': 'High tier not enabled',
       'card.reuse': 'Reuse members',
       'card.reuse.role': 'By role',
       'card.reuse.task': 'By task',
@@ -427,7 +429,7 @@ window.__ModuleLoader__.load({
      * {provider, model[, reasoningEffort]}; the caller's default (no row)
      * sends null — the modal's spawn then omits agentOptions so the child
      * inherits the parent's route (lib/spawn.js model precedence), and the
-     * card stores "no default model".
+     * card stores null for that tier.
      * @param {object | undefined} row - the chosen flat row, if any.
      * @param {string} effort - the chosen reasoning effort ('' = none).
      */
@@ -611,74 +613,95 @@ window.__ModuleLoader__.load({
     /**
      * The shared ModelRef editor: a labeled provider-grouped select over the
      * flat catalog rows with a labeled default entry whose copy is the
-     * caller's (spawn "inherit", card "no default"), plus the optional
-     * reasoning-effort select beside an explicit choice that advertises
-     * efforts. Controlled and hook-free: choice/effort state and the
-     * resulting ModelRef stay with the caller.
+     * caller's (spawn "inherit", card "inherit" / "same as standard"), plus
+     * the optional reasoning-effort select beside an explicit choice that
+     * advertises efforts. Controlled and hook-free: choice/effort state and
+     * the resulting ModelRef stay with the caller.
+     *
+     * Two layouts, same controls and same hook order:
+     * - 'stacked' (default; the spawn dialog): label, model trigger, then the
+     *   effort block on its own line under its own label.
+     * - 'row' (the Settings tier rows): the label above, then ONE flex line
+     *   (`agent-roster-tier-row`, marked `data-agent-roster-tier`) holding
+     *   the model trigger and the effort menu as siblings; the effort menu
+     *   keeps its accessible name and drops the visible caption, which the
+     *   row label already supplies.
      * @param {any} props - `section` (optional data-agent-roster-section
      *   value), `id`, `marker` (the select's data attribute), `noneMarker`
      *   (marker value for the default entry), `label`, `defaultLabel`,
      *   `effortLabel`, `effortDefaultLabel`, `rows`, `byKey`, `choice`,
      *   `onChoice`, `effort`, `onEffort` (omit for no effort input),
-     *   `disabled`.
+     *   `disabled`, `layout` ('stacked' | 'row'), `tier` (the row marker
+     *   value; row layout only).
      */
     function ModelRefEditor(props) {
       const {
         section, id, marker, noneMarker, label, defaultLabel, effortLabel, effortDefaultLabel,
         rows, byKey, choice, onChoice, effort, onEffort, disabled,
+        layout = 'stacked', tier,
       } = props
       const chosen = choice === '' ? undefined : byKey.get(choice)
-      return h('section', {
+      const modelMenu = h(ModelMenu, {
+        marker,
+        markerValue: choice === '' ? noneMarker : choice,
+        value: choice,
+        noneLabel: defaultLabel,
+        groups: catalogGroups(rows),
+        onPick: onChoice,
+        disabled,
+        ariaLabel: label,
+        triggerClass: 'agent-roster-menu-trigger-form',
+      })
+      // Always mounted, hidden when no explicit model advertises
+      // efforts: the client test harness keys hooks by a global render
+      // cursor, so a conditionally mounted hook-bearing component would
+      // shift every later slot (real React keys them per fiber, but the
+      // DOM stays stable under this pattern too). True of BOTH layouts.
+      const effortBlock = onEffort === undefined ? null : (() => {
+        const advertised = (chosen?.efforts ?? []).map((item) => ({ key: String(item?.id ?? ''), label: String(item?.name ?? item?.id ?? '') }))
+        // A stored effort the catalog no longer advertises stays
+        // selectable, so the trigger never reads "model default" while
+        // that effort is still the value being sent.
+        const effortRows = effort !== '' && !advertised.some((row) => row.key === effort)
+          ? [...advertised, { key: effort, label: effort }]
+          : advertised
+        const visible = effortRows.length > 0
+        return h('div', {
+          className: 'agent-roster-effort',
+          hidden: !visible,
+          'data-agent-roster-effort-area': visible ? 'on' : 'off',
+        },
+          layout === 'row'
+            ? null
+            : h('label', { className: 'agent-roster-label', htmlFor: `${id}-effort` }, effortLabel),
+          h(ModelMenu, {
+            marker: 'data-agent-roster-effort',
+            markerValue: effort,
+            value: effort,
+            noneLabel: effortDefaultLabel,
+            groups: null,
+            rows: effortRows,
+            onPick: onEffort,
+            disabled: disabled || !visible,
+            ariaLabel: effortLabel,
+            triggerClass: 'agent-roster-menu-trigger-form',
+          }))
+      })()
+      const sectionProps = {
         className: 'agent-roster-section',
         ...(section === undefined ? {} : { 'data-agent-roster-section': section }),
-      },
+      }
+      if (layout === 'row') {
+        return h('section', sectionProps,
+          h('label', { className: 'agent-roster-label', htmlFor: id }, label),
+          h('div', { className: 'agent-roster-tier-row', 'data-agent-roster-tier': tier },
+            modelMenu,
+            effortBlock))
+      }
+      return h('section', sectionProps,
         h('label', { className: 'agent-roster-label', htmlFor: id }, label),
-        h(ModelMenu, {
-          marker,
-          markerValue: choice === '' ? noneMarker : choice,
-          value: choice,
-          noneLabel: defaultLabel,
-          groups: catalogGroups(rows),
-          onPick: onChoice,
-          disabled,
-          ariaLabel: label,
-          triggerClass: 'agent-roster-menu-trigger-form',
-        }),
-        // Always mounted, hidden when no explicit model advertises
-        // efforts: the client test harness keys hooks by a global render
-        // cursor, so a conditionally mounted hook-bearing component would
-        // shift every later slot (real React keys them per fiber, but the
-        // DOM stays stable under this pattern too).
-        onEffort !== undefined
-          ? (() => {
-            const advertised = (chosen?.efforts ?? []).map((item) => ({ key: String(item?.id ?? ''), label: String(item?.name ?? item?.id ?? '') }))
-            // A stored effort the catalog no longer advertises stays
-            // selectable, so the trigger never reads "model default" while
-            // that effort is still the value being sent.
-            const effortRows = effort !== '' && !advertised.some((row) => row.key === effort)
-              ? [...advertised, { key: effort, label: effort }]
-              : advertised
-            const visible = effortRows.length > 0
-            return h('div', {
-              className: 'agent-roster-effort',
-              hidden: !visible,
-              'data-agent-roster-effort-area': visible ? 'on' : 'off',
-            },
-              h('label', { className: 'agent-roster-label', htmlFor: `${id}-effort` }, effortLabel),
-              h(ModelMenu, {
-                marker: 'data-agent-roster-effort',
-                markerValue: effort,
-                value: effort,
-                noneLabel: effortDefaultLabel,
-                groups: null,
-                rows: effortRows,
-                onPick: onEffort,
-                disabled: disabled || !visible,
-                ariaLabel: effortLabel,
-                triggerClass: 'agent-roster-menu-trigger-form',
-              }))
-          })()
-          : null)
+        modelMenu,
+        effortBlock)
     }
 
     /**
@@ -729,7 +752,7 @@ window.__ModuleLoader__.load({
     /**
      * One stored ModelRef as a stable key: JSON [provider, model], or null.
      * A ref whose provider or model is empty is no usable route and reads as
-     * "no default" (null) everywhere — the picker, the chip, and the synthetic
+     * "no model" (null) everywhere — the picker, the chip, and the synthetic
      * editor row — instead of becoming an explicit choice the host refuses.
      */
     const refKey = (ref) => ref !== null && typeof ref === 'object'
@@ -739,12 +762,13 @@ window.__ModuleLoader__.load({
       : null
 
     /**
-     * The editor rows for one stored default model: the catalog rows plus,
+     * The editor rows for one stored tier model: the catalog rows plus,
      * when the ref is valid but no catalog row carries it (catalog degraded
      * or model retired), a synthetic row whose only effort option is the
      * stored effort — so an open→save round-trip that never touches the
      * control keeps provider/model/effort intact (the card always sends an
-     * explicit defaultModel, so a missing option would silently null it).
+     * explicit ref for every tier, so a missing option would silently null
+     * that tier).
      */
     function rowsWithRef(rows, ref) {
       const key = refKey(ref)
@@ -756,12 +780,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The default-model chip text of one stored ModelRef (or the none label).
-     * The card's row chip wraps it once more through rowChipText when the
-     * record names a high tier.
+     * The chip text of one stored tier ModelRef (or the inherit label — a
+     * null standard model IS "inherit the session model"). The card's row
+     * chip wraps it once more through rowChipText when the record names a
+     * high tier.
      */
     function modelChipText(t, ref) {
-      if (refKey(ref) === null) return t('card.model.none')
+      if (refKey(ref) === null) return t('card.model.inherit')
       const params = { provider: ref.provider, model: ref.model }
       return typeof ref.reasoningEffort === 'string' && ref.reasoningEffort !== ''
         ? t('card.model.chip.effort', { ...params, effort: ref.reasoningEffort })
@@ -769,14 +794,14 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * A template row's model chip: the base model text, plus " → high" when
-     * a usable high-tier model is stored (lib/tiers.js usableModel — an
+     * A template row's model chip: the standard model text, plus " → high"
+     * when a usable high-tier model is stored (lib/tiers.js usableModel — an
      * unusable stored ref reads as not enabled, the same rule the spawn
-     * applies). The base keeps its own text so an empty base still reads
-     * "no default model" rather than vanishing behind the arrow.
+     * applies). The standard keeps its own text so an empty standard still
+     * reads "inherit the session model" rather than vanishing behind the arrow.
      */
     function rowChipText(t, tpl) {
-      const base = modelChipText(t, tpl?.defaultModel ?? null)
+      const base = modelChipText(t, tpl?.standardModel ?? null)
       return refKey(tpl?.highTierModel ?? null) === null ? base : t('card.model.chip.high', { model: base })
     }
 
@@ -785,8 +810,9 @@ window.__ModuleLoader__.load({
      * member model and give a first task, then confirm. Confirming stages the
      * request and runs `/roster` — nothing is injected into the conversation.
      * The member MODEL is the one surface the user may override per spawn: the
-     * picker starts from the template's default and the choice is staged, so
-     * it reaches the spawn without editing the template.
+     * picker starts from the template's STANDARD model (cheap and high are
+     * dispatch-only tiers the host applies per task) and the choice is
+     * staged, so it reaches the spawn without editing the template.
      * @param {any} props - `sessionId`, `close()`, the locale seat's `t`.
      */
     function RosterModal(props) {
@@ -798,7 +824,7 @@ window.__ModuleLoader__.load({
       const [sending, setSending] = React.useState(false)
       // Per-spawn model choice. A pick belongs to the template it was made for
       // (`choiceFor`): switching templates falls back to the new template's
-      // default instead of carrying a stale route. '' = inherit.
+      // standard model instead of carrying a stale route. '' = inherit.
       const [choice, setChoice] = React.useState('')
       const [effort, setEffort] = React.useState('')
       const [choiceFor, setChoiceFor] = React.useState(null)
@@ -826,24 +852,25 @@ window.__ModuleLoader__.load({
         : list[0]?.id) ?? null
       const selected = list.find((tpl) => tpl.id === effectiveId) ?? null
       // Effective choice: the user's own pick for THIS template, else the
-      // template's default. rowsWithRef keeps a default the catalog does not
-      // list (degraded catalog, retired model) selectable and lossless.
-      const defaultRef = selected?.defaultModel ?? null
-      const defaultKey = refKey(defaultRef) ?? ''
-      const defaultEffort = typeof defaultRef?.reasoningEffort === 'string' ? defaultRef.reasoningEffort : ''
+      // template's standard model. rowsWithRef keeps a standard model the
+      // catalog does not list (degraded catalog, retired model) selectable
+      // and lossless.
+      const standardRef = selected?.standardModel ?? null
+      const standardKey = refKey(standardRef) ?? ''
+      const standardEffort = typeof standardRef?.reasoningEffort === 'string' ? standardRef.reasoningEffort : ''
       const ownPick = selected !== null && choiceFor === selected.id
-      const modelChoice = ownPick ? choice : defaultKey
-      const effortChoice = ownPick ? effort : defaultEffort
-      const modelRows = React.useMemo(() => rowsWithRef(rows, defaultRef), [rows, defaultRef])
+      const modelChoice = ownPick ? choice : standardKey
+      const effortChoice = ownPick ? effort : standardEffort
+      const modelRows = React.useMemo(() => rowsWithRef(rows, standardRef), [rows, standardRef])
       const byKey = React.useMemo(() => rowsByKey(modelRows), [modelRows])
       const memberModel = modelRefOf(modelChoice === '' ? undefined : byKey.get(modelChoice), effortChoice)
       const canConfirm = selected !== null && !sending
       /** Pick the member model: another model starts on its own default effort;
-       * re-picking the template's model restores its stored effort. */
+       * re-picking the template's standard model restores its stored effort. */
       const pickModel = (key) => {
         setChoice(key)
         setChoiceFor(effectiveId)
-        setEffort(key === defaultKey ? defaultEffort : '')
+        setEffort(key === standardKey ? standardEffort : '')
         setOutcome(null)
       }
       const pickEffort = (id) => {
@@ -1277,28 +1304,68 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The card's add/edit form: the shared RoleFields, the shared
-     * ModelRefEditor for the base model (default = no default model), a
-     * second one for the high-tier model (default = not enabled), and the
-     * reuse policy SegmentedControl. Saves go through saveTemplate — `id` on edit,
-     * none on add — with the full explicit field set (patch semantics not
-     * relied upon, so clearing a field actually clears it); a failure stays in-form with its
-     * bilingual reason, a success closes the form and refreshes the list.
+     * One Settings tier row: the tier's label above one line holding the
+     * ModelMenu trigger and the effort menu side by side (ModelRefEditor's
+     * 'row' layout). The row wrapper carries `data-agent-roster-tier` so
+     * tests can address a tier as a unit; the trigger keeps the tier's own
+     * `marker`. Controlled and hook-free like ModelRefEditor.
+     * @param {any} props - `tier` ('cheap' | 'standard' | 'high'), `id`,
+     *   `marker`, `label`, `defaultLabel`, the ModelRefEditor data props
+     *   (`rows`, `byKey`, `choice`, `onChoice`, `effort`, `onEffort`), `t`.
+     */
+    function TierRow(props) {
+      const { tier, id, marker, label, defaultLabel, rows, byKey, choice, onChoice, effort, onEffort, t } = props
+      return h(ModelRefEditor, {
+        layout: 'row',
+        tier,
+        id,
+        marker,
+        noneMarker: tier === 'standard' ? 'inherit' : 'none',
+        label,
+        defaultLabel,
+        effortLabel: t('model.effort.label'),
+        effortDefaultLabel: t('model.effort.default'),
+        rows,
+        byKey,
+        choice,
+        onChoice,
+        effort,
+        onEffort,
+      })
+    }
+
+    /**
+     * The card's add/edit form: the shared RoleFields, then one tier row per
+     * cost tier in the order cheap, standard, high (each through the shared
+     * ModelRefEditor in 'row' layout), and the reuse policy
+     * SegmentedControl. Saves go through saveTemplate — `id` on edit, none
+     * on add — with the full explicit field set (patch semantics not relied
+     * upon, so clearing a field actually clears it): `cheapModel`,
+     * `standardModel`, `highTierModel` as ModelRef | null, never the legacy
+     * `defaultModel` the host no longer reads; a failure stays in-form with
+     * its bilingual reason, a success closes the form and refreshes the list.
      * @param {any} props - `mode` ('add' | 'edit'), `template` (edit only),
      *   `t`, `close()`, `saved()`.
      */
     function RosterCardForm(props) {
       const { mode, template, t, close, saved } = props
-      const storedModel = mode === 'edit' ? (template?.defaultModel ?? null) : null
+      // The stored tiers of the record being edited; null on add.
+      const storedCheap = mode === 'edit' ? (template?.cheapModel ?? null) : null
+      const storedStandard = mode === 'edit' ? (template?.standardModel ?? null) : null
       const storedHigh = mode === 'edit' ? (template?.highTierModel ?? null) : null
       const { rows } = useModelRows()
-      const startKey = refKey(storedModel)
-      const startEffort = storedModel !== null && typeof storedModel.reasoningEffort === 'string' ? storedModel.reasoningEffort : ''
+      const effortOf = (ref) => ref !== null && typeof ref.reasoningEffort === 'string' ? ref.reasoningEffort : ''
+      const startCheapKey = refKey(storedCheap)
+      const startCheapEffort = effortOf(storedCheap)
+      const startKey = refKey(storedStandard)
+      const startEffort = effortOf(storedStandard)
       const startHighKey = refKey(storedHigh)
-      const startHighEffort = storedHigh !== null && typeof storedHigh.reasoningEffort === 'string' ? storedHigh.reasoningEffort : ''
+      const startHighEffort = effortOf(storedHigh)
       const [name, setName] = React.useState(typeof template?.name === 'string' ? template.name : '')
       const [description, setDescription] = React.useState(typeof template?.description === 'string' ? template.description : '')
       const [prompt, setPrompt] = React.useState(typeof template?.prompt === 'string' ? template.prompt : '')
+      const [cheapChoice, setCheapChoice] = React.useState(startCheapKey ?? '')
+      const [cheapEffortChoice, setCheapEffortChoice] = React.useState(startCheapEffort)
       const [modelChoice, setModelChoice] = React.useState(startKey ?? '')
       const [effortChoice, setEffortChoice] = React.useState(startEffort)
       const [highChoice, setHighChoice] = React.useState(startHighKey ?? '')
@@ -1310,27 +1377,27 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = React.useState(false)
       const [outcome, setOutcome] = React.useState(null)
 
-      // Lossless model editing: the stored ref rides as a synthetic row
-      // when the catalog does not carry it, so an untouched open→save
+      // Lossless model editing: each tier's stored ref rides as a synthetic
+      // row when the catalog does not carry it, so an untouched open→save
       // round-trip keeps provider/model/effort intact. When the catalog
       // DOES carry the model but does not advertise the stored effort, the
       // effort input stays hidden while the stored effort still rides the
-      // saved ref (modelRefOf forwards effortChoice unchanged).
-      const editRows = React.useMemo(() => rowsWithRef(rows, storedModel), [rows, storedModel])
-      const byKey = React.useMemo(() => rowsByKey(editRows), [editRows])
-
-      // The high-tier editor gets its own lossless rows (the stored high ref
-      // rides as a synthetic row the same way the base one does).
-      const highRows = React.useMemo(() => rowsWithRef(rows, storedHigh), [rows, storedHigh])
-      const highByKey = React.useMemo(() => rowsByKey(highRows), [highRows])
+      // saved ref (modelRefOf forwards the effort choice unchanged).
+      const tierRowsOf = (ref) => {
+        const withRef = rowsWithRef(rows, ref)
+        return { rows: withRef, byKey: rowsByKey(withRef) }
+      }
+      const cheap = React.useMemo(() => tierRowsOf(storedCheap), [rows, storedCheap])
+      const standard = React.useMemo(() => tierRowsOf(storedStandard), [rows, storedStandard])
+      const high = React.useMemo(() => tierRowsOf(storedHigh), [rows, storedHigh])
 
       const nameText = name.trim()
       const descriptionText = description.trim()
       const promptText = prompt.trim()
       const complete = nameText !== '' && promptText !== ''
-      const chosen = modelChoice === '' ? undefined : byKey.get(modelChoice)
-      const modelRef = modelRefOf(chosen, effortChoice)
-      const highRef = modelRefOf(highChoice === '' ? undefined : highByKey.get(highChoice), highEffortChoice)
+      const cheapRef = modelRefOf(cheapChoice === '' ? undefined : cheap.byKey.get(cheapChoice), cheapEffortChoice)
+      const modelRef = modelRefOf(modelChoice === '' ? undefined : standard.byKey.get(modelChoice), effortChoice)
+      const highRef = modelRefOf(highChoice === '' ? undefined : high.byKey.get(highChoice), highEffortChoice)
 
       /** Save through saveTemplate; failures stay in-form for a fix. */
       const confirmSave = async () => {
@@ -1349,7 +1416,8 @@ window.__ModuleLoader__.load({
             name: nameText,
             description: descriptionText,
             prompt: promptText,
-            defaultModel: modelRef,
+            cheapModel: cheapRef,
+            standardModel: modelRef,
             highTierModel: highRef,
             reuse: reuseChoice,
           }))
@@ -1374,31 +1442,43 @@ window.__ModuleLoader__.load({
           onDescription: setDescription,
           onPrompt: setPrompt,
         }),
-        h(ModelRefEditor, {
+        h(TierRow, {
+          t,
+          tier: 'cheap',
+          id: 'agent-roster-card-cheap-model',
+          marker: 'data-agent-roster-card-cheap-model',
+          label: t('card.tier.cheap'),
+          defaultLabel: t('card.model.sameAsStandard'),
+          rows: cheap.rows,
+          byKey: cheap.byKey,
+          choice: cheapChoice,
+          onChoice: (value) => { setCheapChoice(value); setCheapEffortChoice('') },
+          effort: cheapEffortChoice,
+          onEffort: setCheapEffortChoice,
+        }),
+        h(TierRow, {
+          t,
+          tier: 'standard',
           id: 'agent-roster-card-model',
           marker: 'data-agent-roster-card-model',
-          noneMarker: 'none',
-          label: t('card.defaultModel'),
-          defaultLabel: t('card.model.none'),
-          effortLabel: t('model.effort.label'),
-          effortDefaultLabel: t('model.effort.default'),
-          rows: editRows,
-          byKey,
+          label: t('card.tier.standard'),
+          defaultLabel: t('card.model.inherit'),
+          rows: standard.rows,
+          byKey: standard.byKey,
           choice: modelChoice,
           onChoice: (value) => { setModelChoice(value); setEffortChoice('') },
           effort: effortChoice,
           onEffort: setEffortChoice,
         }),
-        h(ModelRefEditor, {
+        h(TierRow, {
+          t,
+          tier: 'high',
           id: 'agent-roster-card-high-model',
-          marker: 'data-agent-roster-high-model',
-          noneMarker: 'none',
-          label: t('card.highModel'),
-          defaultLabel: t('card.highModel.none'),
-          effortLabel: t('model.effort.label'),
-          effortDefaultLabel: t('model.effort.default'),
-          rows: highRows,
-          byKey: highByKey,
+          marker: 'data-agent-roster-card-high-model',
+          label: t('card.tier.high'),
+          defaultLabel: t('card.model.sameAsStandard'),
+          rows: high.rows,
+          byKey: high.byKey,
           choice: highChoice,
           onChoice: (value) => { setHighChoice(value); setHighEffortChoice('') },
           effort: highEffortChoice,
@@ -1472,6 +1552,10 @@ window.__ModuleLoader__.load({
      *   SettingsForm.module.css (.save primary fill 5px 14px, focus ring).
      * - the model dropdown — ui-model-selection ModelSelect.module.css (CSS
      *   anchor positioning, portaled MenuSurface, provider-grouped rows).
+     * - the tier rows — the same form controls laid out on one line: the
+     *   model trigger takes the width the fixed 160px effort control leaves,
+     *   and the line wraps below 360px so neither control is squeezed on a
+     *   narrow settings pane.
      */
     const STYLES = `
 [data-agent-roster] { display: flex; flex-direction: column; gap: 14px; color: var(--dsw-alias-label-primary); }
@@ -1492,6 +1576,15 @@ window.__ModuleLoader__.load({
 .agent-roster-input:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
 .agent-roster-textarea { height: auto; min-height: 56px; padding: 6px 12px; resize: vertical; }
 .agent-roster-effort { display: flex; flex-direction: column; gap: 6px; }
+/* The class sets display, so it would outrank the UA [hidden] rule. */
+.agent-roster-effort[hidden] { display: none; }
+/* One tier per line: model trigger beside the fixed-width effort control. */
+.agent-roster-tier-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.agent-roster-tier-row > .agent-roster-menu-root { flex: 1 1 0; min-width: 0; }
+.agent-roster-tier-row > .agent-roster-effort { flex: 0 0 160px; width: 160px; min-width: 0; }
+@media (max-width: 360px) {
+  .agent-roster-tier-row > .agent-roster-effort { flex: 1 1 100%; width: auto; }
+}
 .agent-roster-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; }
 .agent-roster-button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 10px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; }
 .agent-roster-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }

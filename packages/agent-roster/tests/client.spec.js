@@ -340,8 +340,8 @@ function applyPlugin({ roster, extras, sessions } = {}) {
 
 /** Two templates the fake roster serves. */
 const TEMPLATES = [
-  { id: 'tpl-researcher', name: 'Researcher', description: 'Finds and reads sources', prompt: 'You research topics thoroughly.', defaultModel: null, createdAt: '2026-11-20T08:00:00.000Z', updatedAt: '2026-11-20T08:00:00.000Z' },
-  { id: 'tpl-reviewer', name: 'Reviewer', description: 'Reviews code diffs', prompt: 'You review diffs critically.', defaultModel: null, createdAt: '2026-11-21T08:00:00.000Z', updatedAt: '2026-11-21T08:00:00.000Z' },
+  { id: 'tpl-researcher', name: 'Researcher', description: 'Finds and reads sources', prompt: 'You research topics thoroughly.', cheapModel: null, standardModel: null, highTierModel: null, createdAt: '2026-11-20T08:00:00.000Z', updatedAt: '2026-11-20T08:00:00.000Z' },
+  { id: 'tpl-reviewer', name: 'Reviewer', description: 'Reviews code diffs', prompt: 'You review diffs critically.', cheapModel: null, standardModel: null, highTierModel: null, createdAt: '2026-11-21T08:00:00.000Z', updatedAt: '2026-11-21T08:00:00.000Z' },
 ]
 
 /** The healthy roster face: CRUD plus the high-tier use log — the plugin's whole remote surface. */
@@ -417,7 +417,17 @@ async function pickMenuOption(view, triggerMarker, optionKey) {
   const trigger = find(view.vdom, (node) => node.props?.[triggerMarker] !== undefined
     && node.props?.['data-agent-roster-menu-value'] !== undefined)
   assert.ok(trigger, `the ${triggerMarker} trigger renders`)
+  await pickOptionOn(view, trigger, optionKey)
+}
+
+/**
+ * Pick an option from ONE given trigger node — for markers the tree carries
+ * more than once (every tier row has its own effort trigger).
+ */
+async function pickOptionOn(view, trigger, optionKey) {
   await view.interact(() => { trigger.props.onClick() })
+  // Only the clicked menu is open, so its option rows are the only ones in
+  // the tree (closed menus render no rows).
   const option = find(view.vdom, (node) => node.props?.['data-agent-roster-menu-option'] === optionKey)
   assert.ok(option, `menu option ${optionKey} renders while open`)
   await view.interact(() => { option.props.onClick() })
@@ -466,6 +476,12 @@ test('apply registers the command, the overlay seat, dictionaries, and scoped st
   assert.equal(recorded.injects.includes('conversation.input.overlay'), true)
   assert.equal(recorded.injects.includes('settings.section'), true)
   assert.match(style.textContent, /\[data-agent-roster\]/)
+  // The tier row is one flex line (trigger grows, effort control fixed at
+  // 160px) that wraps under 360px; the hidden effort area really hides.
+  assert.match(style.textContent, /\.agent-roster-tier-row\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap/)
+  assert.match(style.textContent, /\.agent-roster-tier-row > \.agent-roster-effort\s*\{[^}]*160px/)
+  assert.match(style.textContent, /@media \(max-width: 360px\)\s*\{\s*\.agent-roster-tier-row > \.agent-roster-effort\s*\{[^}]*100%/)
+  assert.match(style.textContent, /\.agent-roster-effort\[hidden\]\s*\{\s*display: none;\s*\}/)
 })
 
 test('locale dictionaries have zh/en key parity and interpolate {param}', () => {
@@ -507,9 +523,9 @@ test('run(session) opens the modal through the overlay seat and cancel closes it
   assert.equal(find(view.vdom, (node) => node.props?.['data-fake-modal'] !== undefined && node), undefined)
 })
 
-/** Templates carrying default models, so an override has something to beat. */
-const ROUTED_RESEARCHER = { ...TEMPLATES[0], defaultModel: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' } }
-const ROUTED_SCOUT = { ...TEMPLATES[1], name: 'Scout', defaultModel: { provider: 'acme', model: 'scout-1' } }
+/** Templates carrying standard models, so an override has something to beat. */
+const ROUTED_RESEARCHER = { ...TEMPLATES[0], standardModel: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' } }
+const ROUTED_SCOUT = { ...TEMPLATES[1], name: 'Scout', standardModel: { provider: 'acme', model: 'scout-1' } }
 const withCatalog = { session: { modelCatalog: catalogFace } }
 const serving = (...templates) => healthyRoster({ listTemplates: async () => ({ ok: true, value: templates }) })
 const REASONER = JSON.stringify(['deepseek', 'reasoner'])
@@ -607,14 +623,14 @@ test('the task field travels to the staging as typed; the host trims it', async 
   assert.equal((await stagedRequest(view)).task, '  review the payments module  ')
 })
 
-test('the member model starts from the template default, effort included', async () => {
+test('the member model starts from the template standard model, effort included', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
   assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], REASONER)
   assert.equal(effortTrigger(view).props['data-agent-roster-menu-value'], 'high')
   assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
 })
 
-test('picking another model overrides the template default and drops the template effort', async () => {
+test('picking another model overrides the template standard model and drops its effort', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
   await pickMenuOption(view, 'data-agent-roster-model', CHAT)
   assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], CHAT)
@@ -624,7 +640,7 @@ test('picking another model overrides the template default and drops the templat
   assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'chat' })
 })
 
-test('choosing inherit stages model null even when the template has a default', async () => {
+test('choosing inherit stages model null even when the template has a standard model', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
   await pickMenuOption(view, 'data-agent-roster-model', '')
   // Inherit state: the raw value is '' and the marker attribute says 'inherit'.
@@ -633,9 +649,9 @@ test('choosing inherit stages model null even when the template has a default', 
   assert.equal((await stagedRequest(view)).model, null)
 })
 
-test('switching templates resets the member model to the new template default', async () => {
-  // No catalog face here: the picker still names each default through its
-  // lossless synthetic row, so a missing catalog never blocks the choice.
+test('switching templates resets the member model to the new template standard model', async () => {
+  // No catalog face here: the picker still names each standard model through
+  // its lossless synthetic row, so a missing catalog never blocks the choice.
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER, ROUTED_SCOUT) })
   await pickMenuOption(view, 'data-agent-roster-template', 'tpl-reviewer')
   assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], JSON.stringify(['acme', 'scout-1']))
@@ -652,7 +668,7 @@ test('an explicit reasoning model offers its efforts and the chosen effort is st
   assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
 })
 
-test('re-picking the template default model restores its stored effort', async () => {
+test('re-picking the template standard model restores its stored effort', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
   await pickMenuOption(view, 'data-agent-roster-model', CHAT)
   await pickMenuOption(view, 'data-agent-roster-model', REASONER)
@@ -669,17 +685,27 @@ test('changing only the effort keeps the template model', async () => {
   assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'low' })
 })
 
-test('a stored default with an empty provider or model is treated as no default', async () => {
-  const broken = { ...TEMPLATES[0], defaultModel: { provider: 'acme', model: '' } }
+test('a stored standard model with an empty provider or model reads as inherit', async () => {
+  const broken = { ...TEMPLATES[0], standardModel: { provider: 'acme', model: '' } }
   const view = await openModal({ roster: serving(broken), extras: withCatalog })
   assert.equal(modelTrigger(view).props['data-agent-roster-model'], 'inherit')
+  assert.equal((await stagedRequest(view)).model, null)
+})
+
+test('a template whose standard model is null starts the dialog on inherit', async () => {
+  const view = await openModal({ roster: serving({ ...TEMPLATES[0], cheapModel: { provider: 'acme', model: 'cheap-1' }, highTierModel: { provider: 'acme', model: 'strong-1' } }) })
+  // Only the standard tier seeds the per-spawn picker; cheap and high are
+  // dispatch-only and never leak into the member model.
+  assert.equal(modelTrigger(view).props['data-agent-roster-model'], 'inherit')
+  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], '')
+  assert.ok(texts(modelTrigger(view)).includes('t:spawn.model.inherit'))
   assert.equal((await stagedRequest(view)).model, null)
 })
 
 test('a stored effort the catalog no longer advertises stays selectable and is staged', async () => {
   // chat advertises no efforts; a stored `high` must not be shown as "model
   // default" while still being sent.
-  const stale = { ...TEMPLATES[0], defaultModel: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' } }
+  const stale = { ...TEMPLATES[0], standardModel: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' } }
   const view = await openModal({ roster: serving(stale), extras: withCatalog })
   assert.ok(effortAreaOn(view), 'the stored effort is offered')
   assert.equal(effortTrigger(view).props['data-agent-roster-menu-value'], 'high')
@@ -797,11 +823,45 @@ test('the card lists records with the model chip and the updated time', async ()
   assert.deepEqual(ids.map((node) => node.props['data-agent-roster-row']), ['tpl-researcher', 'tpl-reviewer'])
   const chips = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-model'] !== undefined)
   assert.equal(chips.length, 2)
-  assert.ok(texts(chips[0]).includes('t:card.model.none'))
+  assert.ok(texts(chips[0]).includes('t:card.model.inherit'))
   assert.ok(texts(view.vdom).some((line) => line.startsWith('t:card.updatedAt(time=')))
 })
 
-test('the add form gates on name+prompt, defaults to no model, and sends no id', async () => {
+/** The tier rows of the open card form, in document order. */
+const tierRows = (view) => findAll(view.vdom, (node) => typeof node.props?.['data-agent-roster-tier'] === 'string')
+/** One tier's model trigger (the marker names the tier's row). */
+function tierTrigger(view, marker) {
+  const trigger = find(view.vdom, (node) => node.props?.[marker] !== undefined && node.props?.['data-agent-roster-menu-value'] !== undefined)
+  assert.ok(trigger, `the ${marker} trigger renders`)
+  return trigger
+}
+/** The effort trigger inside one tier row element. */
+const effortTriggerIn = (row) => find(row, (node) => node.props?.['data-agent-roster-effort'] !== undefined)
+
+test('the add form renders three tier rows in the order cheap, standard, high', async () => {
+  const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
+  const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
+  await view.interact(() => { add.props.onClick() })
+  const rows = tierRows(view)
+  assert.deepEqual(rows.map((row) => row.props['data-agent-roster-tier']), ['cheap', 'standard', 'high'])
+  // Row order is also the order of the triggers in the tree.
+  const markers = ['data-agent-roster-card-cheap-model', 'data-agent-roster-card-model', 'data-agent-roster-card-high-model']
+  const triggers = markers.map((marker) => tierTrigger(view, marker))
+  const positions = triggers.map((trigger) => findAll(view.vdom, (node) => node.props?.['data-agent-roster-menu-value'] !== undefined).indexOf(trigger))
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b), 'cheap, standard, high')
+  // Default entry labels: the standard row inherits, the other rows follow it.
+  assert.ok(texts(triggers[0]).includes('t:card.model.sameAsStandard'))
+  assert.ok(texts(triggers[1]).includes('t:card.model.inherit'))
+  assert.ok(texts(triggers[2]).includes('t:card.model.sameAsStandard'))
+  // Labels above the rows.
+  const labels = rows.map((row) => {
+    const section = find(view.vdom, (node) => Array.isArray(node.children) && node.children.includes(row))
+    return texts(section).find((text) => text.startsWith('t:card.tier.'))
+  })
+  assert.deepEqual(labels, ['t:card.tier.cheap', 't:card.tier.standard', 't:card.tier.high'])
+})
+
+test('the add form gates on name+prompt, defaults every tier to null, and sends no id', async () => {
   const view = await mountSection()
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
@@ -816,7 +876,12 @@ test('the add form gates on name+prompt, defaults to no model, and sends no id',
   assert.equal(view.roster.saved.length, 1)
   assert.equal(view.roster.saved[0].id, undefined, 'add sends no id')
   assert.equal(view.roster.saved[0].name, 'Market Scout')
-  assert.equal(view.roster.saved[0].defaultModel, null)
+  // An untouched form stores three null tiers — and never the legacy key.
+  assert.equal(view.roster.saved[0].cheapModel, null)
+  assert.equal(view.roster.saved[0].standardModel, null)
+  assert.equal(view.roster.saved[0].highTierModel, null)
+  assert.equal('defaultModel' in view.roster.saved[0], false, 'the legacy defaultModel key is never sent')
+  assert.deepEqual(Object.keys(view.roster.saved[0]).sort(), ['cheapModel', 'description', 'highTierModel', 'name', 'prompt', 'reuse', 'standardModel'])
 })
 
 test('edit prefills the shared fields and saves through saveTemplate with the id', async () => {
@@ -833,7 +898,7 @@ test('edit prefills the shared fields and saves through saveTemplate with the id
   assert.equal(view.roster.saved[0].prompt, 'You review diffs mercilessly.')
 })
 
-test('the default-model picker offers the catalog through the host dropdown and sends a ModelRef', async () => {
+test('the standard-model picker offers the catalog through the host dropdown and sends a ModelRef', async () => {
   const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
@@ -842,18 +907,74 @@ test('the default-model picker offers the catalog through the host dropdown and 
   await pickMenuOption(view, 'data-agent-roster-card-model', JSON.stringify(['deepseek', 'reasoner']))
   const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
   await view.interact(() => { save.props.onClick() })
-  assert.deepEqual(view.roster.saved[0].defaultModel, { provider: 'deepseek', model: 'reasoner' })
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'reasoner' })
+  assert.equal(view.roster.saved[0].cheapModel, null)
+  assert.equal(view.roster.saved[0].highTierModel, null)
 })
 
-test('a template defaultModel prefills the editor losslessly even without a catalog', async () => {
+test('a template standardModel prefills the editor losslessly even without a catalog', async () => {
   const view = await mountSection({
-    roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], defaultModel: { provider: 'acme', model: 'custom-1' } }] }) }),
+    roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'custom-1' } }] }) }),
   })
   const edit = find(view.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined)
   await view.interact(() => { edit.props.onClick() })
-  const trigger = find(view.vdom, (node) => node.props?.['data-agent-roster-card-model'] !== undefined)
+  const trigger = tierTrigger(view, 'data-agent-roster-card-model')
   assert.equal(trigger.props['data-agent-roster-menu-value'], JSON.stringify(['acme', 'custom-1']))
   assert.ok(texts(trigger).includes('acme / custom-1'))
+  // The other rows start on their defaults, not on the stored standard model.
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-cheap-model').props['data-agent-roster-menu-value'], '')
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-high-model').props['data-agent-roster-menu-value'], '')
+})
+
+test('in one tier row the model trigger and the effort trigger are siblings under the marked row element', async () => {
+  const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
+  const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
+  await view.interact(() => { add.props.onClick() })
+  const standard = tierRows(view).find((row) => row.props['data-agent-roster-tier'] === 'standard')
+  assert.ok(standard, 'the standard row carries its marker')
+  assert.ok(String(standard.props.className).split(/\s+/).includes('agent-roster-tier-row'), 'the marked element is the row wrapper')
+  // Each trigger sits inside its own menu root; the two roots are the row's
+  // two children — siblings, side by side, under the marked wrapper.
+  const model = tierTrigger(view, 'data-agent-roster-card-model')
+  const effort = find(standard, (node) => node.props?.['data-agent-roster-effort'] !== undefined)
+  assert.ok(find(standard, (node) => node === model), 'the model trigger is inside the marked row')
+  assert.ok(effort, 'the effort trigger is inside the marked row (always mounted)')
+  assert.equal(standard.children.length, 2)
+  assert.ok(find(standard.children[0], (node) => node === model))
+  assert.ok(find(standard.children[1], (node) => node === effort))
+  // The effort area is mounted but hidden while the inherit entry is chosen.
+  assert.equal(standard.children[1].props['data-agent-roster-effort-area'], 'off')
+  assert.equal(standard.children[1].props.hidden, true)
+  // The dialog keeps the stacked layout: the model section's effort block is
+  // a direct child of the section, not of any tier row.
+  const dialog = await openModal({ extras: withCatalog })
+  assert.equal(tierRows(dialog).length, 0, 'no tier row markers in the dialog')
+  const section = find(dialog.vdom, (node) => node.props?.['data-agent-roster-section'] === 'model')
+  assert.equal(section.children.length, 3, 'label, model menu, effort block — stacked')
+  assert.equal(section.children.some((child) => child.props?.['data-agent-roster-tier'] !== undefined), false)
+})
+
+test('editing a template with a stored standard model and effort shows both, and an effort change keeps the model', async () => {
+  const stored = { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'low' }
+  const view = await mountSection({
+    roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], standardModel: stored }] }) }),
+    extras: { session: { modelCatalog: catalogFace } },
+  })
+  const edit = find(view.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined)
+  await view.interact(() => { edit.props.onClick() })
+  // Re-resolved per call: every interact() renders a fresh vdom snapshot.
+  const standard = () => tierRows(view).find((row) => row.props['data-agent-roster-tier'] === 'standard')
+  const effort = () => find(standard(), (node) => node.props?.['data-agent-roster-effort'] !== undefined)
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-model').props['data-agent-roster-menu-value'], REASONER)
+  assert.ok(effort(), 'the effort trigger renders on the standard row')
+  assert.equal(effort().props['data-agent-roster-menu-value'], 'low')
+  assert.equal(standard().children[1].props['data-agent-roster-effort-area'], 'on')
+  await pickOptionOn(view, effort(), 'high')
+  assert.equal(effort().props['data-agent-roster-menu-value'], 'high')
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-model').props['data-agent-roster-menu-value'], REASONER, 'the effort change leaves the model')
+  const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
+  await view.interact(() => { save.props.onClick() })
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
 })
 
 test('delete arms on the first click and calls deleteTemplate on the second', async () => {
@@ -949,18 +1070,21 @@ const USE_LOG = [
   { id: 'use-1', at: '2026-11-25T16:00:00.000Z', sessionId: 'sess-8', templateId: 'tpl-researcher', templateName: 'Researcher', memberName: 'researcher-sources', reason: 'role says so' },
 ]
 
-test('the form saves a high-tier model and the reuse policy', async () => {
+test('the form saves the cheap and high-tier models and the reuse policy', async () => {
   const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
   await typeInto(view, 'data-agent-roster-role-name', 'Market Scout')
   await typeInto(view, 'data-agent-roster-role-prompt', 'You scout markets.')
-  const high = () => find(view.vdom, (node) => node.props?.['data-agent-roster-high-model'] !== undefined)
+  const high = () => find(view.vdom, (node) => node.props?.['data-agent-roster-card-high-model'] !== undefined)
+  const cheap = () => find(view.vdom, (node) => node.props?.['data-agent-roster-card-cheap-model'] !== undefined)
   const reuse = () => find(view.vdom, (node) => node.props?.['data-agent-roster-reuse'] !== undefined)
   const reuseTabs = () => findAll(reuse(), (node) => node.props?.role === 'tab')
-  assert.equal(high().props['data-agent-roster-high-model'], 'none', 'high tier starts disabled')
+  assert.equal(high().props['data-agent-roster-card-high-model'], 'none', 'high tier starts as "same as standard"')
   assert.equal(high().props['data-agent-roster-menu-value'], '')
-  assert.ok(texts(high()).includes('t:card.highModel.none'))
+  assert.ok(texts(high()).includes('t:card.model.sameAsStandard'))
+  assert.equal(cheap().props['data-agent-roster-card-cheap-model'], 'none', 'cheap starts as "same as standard"')
+  assert.ok(texts(cheap()).includes('t:card.model.sameAsStandard'))
   assert.deepEqual(reuseTabs().map((tab) => tab.props['aria-selected']), [true, false], 'reuse defaults to role')
   assert.deepEqual(
     reuseTabs().map((tab) => texts(tab).find((text) => text.startsWith('t:'))), ['t:card.reuse.role', 't:card.reuse.task'])
@@ -974,7 +1098,8 @@ test('the form saves a high-tier model and the reuse policy', async () => {
   const roleTab = reuseTabs().find((tab) => texts(tab).includes('t:card.reuse.role'))
   assert.equal(roleTab.props['aria-controls'], 'agent-roster-card-reuse-role-panel', 'the selected tab controls the rendered panel')
   await pickMenuOption(view, 'data-agent-roster-card-model', JSON.stringify(['deepseek', 'chat']))
-  await pickMenuOption(view, 'data-agent-roster-high-model', JSON.stringify(['deepseek', 'reasoner']))
+  await pickMenuOption(view, 'data-agent-roster-card-cheap-model', JSON.stringify(['deepseek', 'chat']))
+  await pickMenuOption(view, 'data-agent-roster-card-high-model', JSON.stringify(['deepseek', 'reasoner']))
   // Drive the real control: click the segment labelled with the task label.
   await view.interact(() => { reuseTabs().find((tab) => texts(tab).includes('t:card.reuse.task')).props.onClick() })
   assert.deepEqual(reuseTabs().map((tab) => tab.props['aria-selected']), [false, true])
@@ -983,40 +1108,46 @@ test('the form saves a high-tier model and the reuse policy', async () => {
   assert.equal(hint().props['aria-labelledby'], 'agent-roster-card-reuse-task')
   const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
   await view.interact(() => { save.props.onClick() })
-  assert.deepEqual(view.roster.saved[0].defaultModel, { provider: 'deepseek', model: 'chat' })
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'chat' })
+  assert.deepEqual(view.roster.saved[0].cheapModel, { provider: 'deepseek', model: 'chat' })
   assert.deepEqual(view.roster.saved[0].highTierModel, { provider: 'deepseek', model: 'reasoner' })
   assert.equal(view.roster.saved[0].reuse, 'task')
 })
 
-test('edit prefills the stored high tier and reuse, and clearing the high tier saves null', async () => {
+test('edit prefills the stored cheap and high tiers and reuse, and clearing them saves null', async () => {
   const highRef = { provider: 'acme', model: 'custom-2', reasoningEffort: 'deep' }
+  const cheapRef = { provider: 'acme', model: 'custom-0' }
   const view = await mountSection({
-    roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], defaultModel: { provider: 'acme', model: 'custom-1' }, highTierModel: highRef, reuse: 'task' }] }) }),
+    roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'custom-1' }, cheapModel: cheapRef, highTierModel: highRef, reuse: 'task' }] }) }),
   })
   const edit = find(view.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined)
   await view.interact(() => { edit.props.onClick() })
-  const high = find(view.vdom, (node) => node.props?.['data-agent-roster-high-model'] !== undefined)
-  assert.equal(high.props['data-agent-roster-menu-value'], JSON.stringify(['acme', 'custom-2']), 'stored high tier prefills losslessly')
+  const high = () => find(view.vdom, (node) => node.props?.['data-agent-roster-card-high-model'] !== undefined)
+  assert.equal(high().props['data-agent-roster-menu-value'], JSON.stringify(['acme', 'custom-2']), 'stored high tier prefills losslessly')
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-cheap-model').props['data-agent-roster-menu-value'], JSON.stringify(['acme', 'custom-0']), 'stored cheap tier prefills losslessly')
   const reuse = () => find(view.vdom, (node) => node.props?.['data-agent-roster-reuse'] !== undefined)
   assert.deepEqual(findAll(reuse(), (node) => node.props?.role === 'tab').map((tab) => tab.props['aria-selected']), [false, true])
   // The menu's none row has key '' (ModelMenu noneLabel entry).
-  await pickMenuOption(view, 'data-agent-roster-high-model', '')
+  await pickMenuOption(view, 'data-agent-roster-card-high-model', '')
+  await pickMenuOption(view, 'data-agent-roster-card-cheap-model', '')
   const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
   await view.interact(() => { save.props.onClick() })
   assert.equal(view.roster.saved[0].highTierModel, null, 'an explicit null clears the stored high tier')
+  assert.equal(view.roster.saved[0].cheapModel, null, 'an explicit null clears the stored cheap tier')
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'acme', model: 'custom-1' }, 'the untouched standard tier round-trips')
   assert.equal(view.roster.saved[0].reuse, 'task')
 })
 
 test('a template row shows the base model and names the high tier when set', async () => {
   const view = await mountSection({
     roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [
-      { ...TEMPLATES[0], defaultModel: { provider: 'acme', model: 'custom-1' }, highTierModel: { provider: 'acme', model: 'custom-2' } },
-      { ...TEMPLATES[1], defaultModel: null, highTierModel: null },
+      { ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'custom-1' }, highTierModel: { provider: 'acme', model: 'custom-2' } },
+      { ...TEMPLATES[1], standardModel: null, highTierModel: null },
     ] }) }),
   })
   const chips = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-model'] !== undefined)
   assert.ok(texts(chips[0]).includes('t:card.model.chip.high(model=t:card.model.chip(provider=acme,model=custom-1))'), 'a set high tier is named after the base')
-  assert.ok(texts(chips[1]).includes('t:card.model.none'))
+  assert.ok(texts(chips[1]).includes('t:card.model.inherit'))
   assert.equal(texts(chips[1]).some((line) => line.includes('chip.high')), false, 'no arrow without a high tier')
 })
 
@@ -1053,14 +1184,29 @@ test('the high-tier use block shows the empty note without records and the failu
   assert.equal(find(failed.vdom, (node) => node.props?.['data-agent-roster-use-empty'] !== undefined), undefined, 'a failure is not "no records"')
 })
 
-test('the high-tier none label and the reuse labels read as real bilingual copy in both dictionaries', () => {
+test('the tier labels, the default-entry labels, and the reuse labels read as real bilingual copy in both dictionaries', () => {
   const { recorded } = applyPlugin({})
   const { zh, en } = recorded.namespaces[0].dicts
-  for (const [dict, none, role, task, title] of [
-    [zh, '未启用高阶', '按角色复用', '按任务复用', '高阶使用记录'],
-    [en, 'High tier not enabled', 'By role', 'By task', 'High-tier use'],
+  for (const dict of [zh, en]) {
+    // The retired keys are gone, not merely unused.
+    for (const dead of ['card.defaultModel', 'card.model.none', 'card.highModel', 'card.highModel.none']) {
+      assert.equal(dead in dict, false, `${dead} is removed`)
+    }
+  }
+  assert.equal(zh['card.tier.cheap'], '轻量模型')
+  assert.equal(zh['card.tier.standard'], '标准模型')
+  assert.equal(zh['card.tier.high'], '高阶模型')
+  assert.equal(zh['card.model.inherit'], '继承会话模型')
+  assert.equal(zh['card.model.sameAsStandard'], '与标准模型相同')
+  assert.equal(en['card.tier.cheap'], 'Cheap model')
+  assert.equal(en['card.tier.standard'], 'Standard model')
+  assert.equal(en['card.tier.high'], 'High-tier model')
+  assert.equal(en['card.model.inherit'], 'Inherit the session model')
+  assert.equal(en['card.model.sameAsStandard'], 'Same as standard')
+  for (const [dict, role, task, title] of [
+    [zh, '按角色复用', '按任务复用', '高阶使用记录'],
+    [en, 'By role', 'By task', 'High-tier use'],
   ]) {
-    assert.equal(dict['card.highModel.none'], none)
     assert.equal(dict['card.reuse.role'], role)
     assert.equal(dict['card.reuse.task'], task)
     assert.equal(dict['card.use.title'], title)
