@@ -1,6 +1,6 @@
 # Members choose between two model tiers on a stated basis, and a role's member is reused
 
-Status: Accepted (2026-11-27) · Revises the `roster_spawn` half of ADR-0011 and the per-spawn override of 2026-11-25
+Status: Accepted (2026-11-27) · tiers revised by ADR-0014 (2026-12-01) · Revises the `roster_spawn` half of ADR-0011 and the per-spawn override of 2026-11-25
 
 ## Context
 

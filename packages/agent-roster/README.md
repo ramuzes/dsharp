@@ -3,9 +3,10 @@
 A dsh plugin that keeps a **profile-wide roster of role templates** and turns
 it into one-click team building. A template is exactly what you would
 otherwise type to the lead agent: a name, a one-line description, the
-standing instruction (responsibility boundary and main goal), an optional
-base model, an optional high-tier model, and a reuse policy. From the
-composer's "+" menu you pick a template, optionally
+standing instruction (responsibility boundary and main goal), three cost
+tiers — an optional cheap model, a standard model (the default; "inherit the
+session model" is a legal value), and an optional high-tier model — and a
+reuse policy. From the composer's "+" menu you pick a template, optionally
 override the model and add a first task, and confirm — the plugin runs the
 `/roster` command, which the transcript records the way it records
 `/compact` (a compact command entry: no message from you, no turn of the
@@ -16,26 +17,40 @@ typed directly. The lead agent can create members itself with the
 `roster_spawn` tool.
 
 The member's model and reasoning effort can be overridden for a single spawn
-from the same dialog — the picker starts from the template's base model, and
-choosing "inherit the session model" clears it — without editing the template.
-A member created this way is not subject to the tier rules: you chose its
-model.
+from the same dialog — the picker starts from the template's standard model,
+and choosing "inherit the session model" clears it — without editing the
+template. A member created this way is not subject to the tier rules: you
+chose its model.
 
-**Model tiers.** The lead does not choose a model. `roster_spawn` takes
-`{ template, task?, tier?: 'base' | 'high', reason? }` and the plugin resolves
-the tier from the template: `base` (the default) is the base model, or the
-session model when the template has none. `high` needs a one-line `reason`
-and a template with a high-tier model; otherwise the call is refused before
-anything starts. A template accepts a high-tier model only together with a
-usable base model (Settings and `roster_template_save` refuse it otherwise). The tool's description states the basis on every call: every
-new task starts on the base model; a task moves to the high tier only after
-one rework on the base model failed to pass, or when the task brief itself
-names the high tier. The tier follows the task, never the role — a high-tier
-task does not make the next task high-tier. Every high-tier dispatch is
-recorded (time, session, template, member, reason; Settings lists the newest
-10, and an eleventh record drops the oldest — the log is a recent-history
-view, not an audit trail) under the template manager in Settings. A failed
-record write is reported as a warning on the tool result instead of a record.
+**Cost tiers.** The lead does not choose a model. `roster_spawn` takes
+`{ template, task?, tier?: 'cheap' | 'standard' | 'high', reason? }` and the
+plugin resolves the tier from the template's stored models:
+
+| `tier` | Runs on | Falls back to |
+| --- | --- | --- |
+| `cheap` | the template's cheap model | the standard route, when no cheap model is configured |
+| `standard` (the default) | the template's standard model — or the session model when it has none (no fallback is ever reported) | — |
+| `high` | the template's high-tier model | the standard route, when no high-tier model is configured |
+
+Nothing is refused for a missing model: a template whose standard model is
+"inherit the session model" may still carry a cheap and a high-tier model,
+and a template with one model is a complete template. `high` needs a
+one-line `reason` and is refused (before anything starts) without one. The
+tool's result reports the tier requested, the model actually applied
+(`model`, `null` = inherit the session route) and `fallback: true` whenever
+the dispatch ran on the standard route because the template configures no
+model of its own for that tier — so the lead learns which route it got. The
+dispatch policy below tells the lead which tier a task takes; the tool's
+description keeps only the escalation basis: every new task starts on the
+tier the policy assigns, a task moves one tier up only after a rework on the
+lower tier failed to pass, and a task brief that names a tier may start
+there. The tier follows the task, never the role. Every dispatch the lead
+requests as `high` is recorded — also on the fallback route — with time,
+session, template, member, reason and the route actually applied
+(`appliedModel`); Settings lists the newest ten records under the template
+manager and an eleventh record drops the oldest — the log is a
+recent-history view, not an audit trail. A failed record write is reported
+as a warning on the tool result instead of a record.
 
 **Resident reuse.** A template's reuse policy is `role` (the default) or
 `task`. Under `role`, a spawn with a task — `roster_spawn`, the "+" dialog, or the
@@ -43,7 +58,9 @@ typed `/roster` command, which share one member registry — hands the task to
 an idle member of the same template and model route in the caller's own team
 tree and creates a member only when there is none —
 including when the only member is busy, so parallel work never queues behind a
-resident member. A high-tier member of a role is therefore a separate member.
+resident member. Reuse is keyed on the resolved route, so a tier that fell
+back shares the standard member, while a `high` dispatch that ran on a real
+high-tier model is a separate member.
 The command node then says the member is already in the team. A request
 without a task adds no member either: it returns that idle member's name
 ("is already in the team and standing by") and wakes nobody. Under `task`,
@@ -56,15 +73,24 @@ once nothing is left but waiting — a member's completion notice starts the
 lead's next turn, so there is no polling.
 
 Also included: the model-facing `roster_template_save` / `roster_template_list`
-authoring tools (the save takes `default_model`, `high_tier_model` and
-`reuse`; the list returns them), and an **Agent roster** manager page in
-Settings (create / edit / delete, per-template base and high-tier model, reuse
-policy). Members are ordinary subagents — the plugin never renders member
-lists itself.
+authoring tools (the save is an upsert by exact name and takes
+`cheap_model`, `standard_model`, `high_tier_model` and `reuse`; the list
+returns the three models), and an **Agent roster** manager page in
+Settings. The manager lists **roles**: each row shows the template's name,
+description and updated time — no model chips — with **Edit** and **Delete**
+icon buttons on the right (labelled for assistive technology). Delete opens a
+host warning dialog that names the template and says the deletion cannot be
+undone; Cancel keeps the row, Delete removes the template for good. The
+editor gives **each tier one row** (cheap, standard, high — a model picker,
+then its reasoning effort): the standard row starts on "inherit the session
+model", the other two on "same as standard". Members are ordinary subagents —
+the plugin never renders member lists itself.
 
 Design and full spec: see `docs/specs/2026-11-22-agent-roster-design.md` and
 `docs/plan/2026-11-22-agent-roster.md` in the repository root; tiers, reuse
-and yield are decided in `docs/adr/0013-model-tiers-and-resident-members.md`.
+and yield are decided in `docs/adr/0013-model-tiers-and-resident-members.md`,
+the three cost tiers with fallback and the dispatch policy in
+`docs/adr/0014-cost-tiers-with-fallback-and-dispatch-policy.md`.
 Live-host verification runbook (recorded evidence): `scripts/live-verify.md`.
 
 ## Install
