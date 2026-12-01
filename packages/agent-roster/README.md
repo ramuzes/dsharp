@@ -33,8 +33,9 @@ one rework on the base model failed to pass, or when the task brief itself
 names the high tier. The tier follows the task, never the role — a high-tier
 task does not make the next task high-tier. Every high-tier dispatch is
 recorded (time, session, template, member, reason; Settings lists the newest
-50) under the template manager in Settings. A failed record write is reported
-as a warning on the tool result instead of a record.
+10, and an eleventh record drops the oldest — the log is a recent-history
+view, not an audit trail) under the template manager in Settings. A failed
+record write is reported as a warning on the tool result instead of a record.
 
 **Resident reuse.** A template's reuse policy is `role` (the default) or
 `task`. Under `role`, a spawn with a task — `roster_spawn`, the "+" dialog, or the
@@ -83,14 +84,21 @@ host half on one row (`agent-roster`); enabling the bundle starts it.
 Every mount writes its stage progression to
 `~/.dsh/agent-roster-status.json` — the file keeps only the latest record,
 so it always names the stage the mount currently sits at:
-`apply → wire-ready → (storage-degraded when the host exposes no
-storageDomain; storage-open-failed when the domain's open() rejects — the
-mount proceeds but store operations then fail loudly, and the record carries
-the error text) → service-registered → done → tools-pending → tools-registered |
+`apply → wire-ready → storage-pending → (storage-degraded when the inject
+scope still has no storageDomain; storage-open-failed when the domain's
+open() rejects — the mount proceeds but store operations then fail loudly,
+and the record carries the error text) → service-registered → done →
+tools-pending → tools-registered |
 tools-failed`, or a `wire-failed` record carrying the error text. At
 unload, a domain `close()` that rejects (or throws) writes
 `storage-close-failed` carrying the error text — the release is best effort,
 so the plugin never takes the host down over it.
+The store opens inside `inject(['storageDomain'])`, not from a one-shot
+`get()` at effect time. A service that is registered later in boot is waited
+for; a one-shot lookup used to miss it and keep the whole mount in memory,
+so Settings showed none of the records already in
+`~/.dsh/storages/agent_roster.json`. `storage-pending` is that wait. A host
+that never provides `storageDomain` stays there.
 `tools-pending` is the state between the completed mount and the injected
 tools callback: the plugin registers `roster_spawn` only once both `tools` and
 `subagents` are available (on a host without a subagent runtime it stays

@@ -127,6 +127,13 @@ function makeFakeHost(services = {}) {
   return { ctx, injects, effects }
 }
 
+/** Drive the storageDomain inject the way cordis does once the service exists. */
+function openStorage(host, domain) {
+  const callback = host.injects.find((entry) => entry.names.includes('storageDomain'))
+  assert.deepEqual(callback?.names, ['storageDomain'])
+  return callback.fn({ storageDomain: domain, get: (name) => (name === 'storageDomain' ? domain : undefined) })
+}
+
 /** Run body with AGENT_ROSTER_STATUS_FILE pointed at a fresh temp file. */
 async function withStatusFile(run) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-roster-t5-'))
@@ -365,16 +372,17 @@ test('apply registers the tools inject and all three tools when exposeAgentTools
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    openStorage(host)
     // Two independent callbacks: the tools, and the /roster command (ADR-0012).
-    assert.equal(host.injects.length, 2, 'the tools callback and the command callback')
+    assert.equal(host.injects.length, 3, 'storage, then the tools callback and the command callback')
     // roster_spawn resolves the tree root through `subagents`, so that name
     // must be injected on the same callback (AGENTS.md 3).
-    assert.deepEqual(host.injects[0].names, ['tools', 'subagents'],
+    assert.deepEqual(host.injects[1].names, ['tools', 'subagents'],
       'the callback injects both services it touches')
     // Drive the callback like real cordis once both services are available.
     const scope = makeToolsScope()
     scope.subagents = makeSubagents()
-    const offInject = host.injects[0].fn(scope)
+    const offInject = host.injects[1].fn(scope)
     assert.deepEqual(scope.registered.map((t) => t.name).sort(),
       ['roster_spawn', 'roster_template_list', 'roster_template_save'])
     const record = JSON.parse(readFileSync(file, 'utf8'))
@@ -392,13 +400,14 @@ test('a registration failure writes tools-failed with the error text and rethrow
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    openStorage(host)
     // A scope whose register throws (a duplicate tool name on a live host,
     // an invalid definition): the callback must contain the failure —
     // stage tools-failed with the error text — then rethrow loudly, the
     // engram index.js:257-259 / airboard index.js:262-265 pattern.
     const boom = new Error('tool name "roster_template_save" already registered')
     const scope = { tools: { register: () => { throw boom } }, subagents: makeSubagents() }
-    assert.throws(() => host.injects[0].fn(scope), (error) => error === boom,
+    assert.throws(() => host.injects[1].fn(scope), (error) => error === boom,
       'the contained callback rethrows so the failure stays loud')
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'tools-failed', 'the failure names its stage')
@@ -411,12 +420,13 @@ test('exposeAgentTools false still injects and registers roster_spawn alone', as
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, { exposeAgentTools: { get: () => false } })
+    openStorage(host)
     // The "+" flow depends on roster_spawn, so the callback always runs; the
     // toggle only removes the authoring pair.
-    assert.equal(host.injects.length, 2)
+    assert.equal(host.injects.length, 3)
     const scope = makeToolsScope()
     scope.subagents = makeSubagents()
-    host.injects[0].fn(scope)
+    host.injects[1].fn(scope)
     assert.deepEqual(scope.registered.map((t) => t.name), ['roster_spawn'])
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'tools-registered')
@@ -705,6 +715,7 @@ test('apply registers the /roster command on its own inject callback (commands +
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    openStorage(host)
     const callback = host.injects.find((entry) => entry.names.includes('commands'))
     assert.ok(callback, 'one callback injects the commands service')
     // The handler spawns through the runtime: `subagents` must be injected on
@@ -737,10 +748,11 @@ test('after both callbacks ran the status record names the tools and the command
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    openStorage(host)
     const scope = makeToolsScope()
     scope.subagents = makeSubagents()
     scope.commands = { register: () => () => {} }
-    for (const callback of host.injects) callback.fn(strictScope(scope))
+    for (const callback of host.injects.filter((entry) => !entry.names.includes('storageDomain'))) callback.fn(strictScope(scope))
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'tools-registered')
     assert.deepEqual(record.detail, { authoring: true, command: true })
@@ -752,6 +764,7 @@ test('a failed command registration writes command-failed with the error text an
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    openStorage(host)
     const boom = new Error('command "roster" is already registered')
     const scope = { subagents: makeSubagents(), commands: { register: () => { throw boom } } }
     const callback = host.injects.find((entry) => entry.names.includes('commands'))

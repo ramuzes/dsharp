@@ -131,7 +131,7 @@ _Avoid_: idle agent (it is resident and continuable, not stopped), background ta
 
 ### Model tier (模型档位)
 
-Which of a template's two stored models a task runs on: `base` (the template's base model, or the session model when it has none) or `high` (its high-tier model). The lead names the tier, never the model, and states a reason for `high`; the plugin does not judge the reason but records every high-tier dispatch (Settings lists the newest 50; a failed record write is reported as a warning on the tool result instead). The tier follows the task, never the role.
+Which of a template's two stored models a task runs on: `base` (the template's base model, or the session model when it has none) or `high` (its high-tier model). The lead names the tier, never the model, and states a reason for `high`; the plugin does not judge the reason but records every high-tier dispatch (Settings lists the newest ten and an eleventh record drops the oldest; a failed record write is reported as a warning on the tool result instead). The tier follows the task, never the role.
 _Avoid_: model override (that is the dialog's per-spawn choice), escalation level (nothing is measured)
 
 ### Resident member (常驻成员)

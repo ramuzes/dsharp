@@ -18,7 +18,7 @@
  */
 import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { readString } from './wire.js'
-import { ModelRef, RoleTemplate, freshId } from './store.js'
+import { HIGH_TIER_USE_KEEP, ModelRef, RoleTemplate, freshId } from './store.js'
 import { parseModelChoice, resolveTemplateRef } from './spawn.js'
 import { nonEmptyModel, usableModel } from './tiers.js'
 
@@ -141,13 +141,14 @@ export class AgentRosterService extends TypertRemoteService {
 
   /**
    * The newest high-tier dispatch records (template, member, reason), as the
-   * Settings card lists them: a fixed 50-row window straight from the store
-   * log, which already returns newest first.
+   * Settings card lists them: the store's retention window (the ten newest;
+   * older records are dropped on write) straight from the store log, which
+   * already returns newest first.
    * @returns {Promise<import('./store.js').HighTierUse[]>}
    * @Remote
    */
   async listHighTierUse() {
-    return this.store.log.list(50)
+    return this.store.log.list(HIGH_TIER_USE_KEEP)
   }
 
   /**

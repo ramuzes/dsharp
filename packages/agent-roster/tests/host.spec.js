@@ -154,16 +154,20 @@ test('apply reads config through wrappers', async () => {
     const constructed = []
     setServiceFactoryForTests((ctx, store) => { constructed.push({ ctx, store }) })
     await apply(host.ctx, config)
-    assert.equal(constructed.length, 1, 'service factory ran once')
-    // Task 5: with exposeAgentTools reading true, apply adds exactly one
-    // inject callback — the tools registration scope (tests/tools.spec.js
-    // drives and asserts it).
-    assert.equal(host.injects.length, 2, 'the tools callback and the /roster command callback')
-    assert.deepEqual(host.injects[0].names, ['tools', 'subagents'])
+    assert.equal(constructed.length, 0, 'the service is not built before storageDomain is injected')
+    // The store waits for storageDomain. Driving that callback registers the
+    // tools and command callbacks (tests/tools.spec.js drives those).
+    assert.equal(host.injects.length, 1, 'store wiring waits for storageDomain')
+    assert.deepEqual(host.injects[0].names, ['storageDomain'])
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).stage, 'storage-pending')
+    host.injects[0].fn({ get: () => undefined })
+    assert.equal(constructed.length, 1, 'service factory ran once, inside the storage inject')
+    assert.equal(host.injects.length, 3, 'the tools callback and the /roster command callback register once storage is in')
+    assert.deepEqual(host.injects[1].names, ['tools', 'subagents'])
     assert.equal(host.effects.length, 1, 'wiring wrapped in exactly one ctx.effect')
     assert.ok(wrapperReads >= 1, 'exposeAgentTools must be read through the wrapper getter')
     const record = JSON.parse(readFileSync(file, 'utf8'))
-    // The mount stops at tools-pending until the injected services appear;
+    // The mount stops at tools-pending until the tools services appear;
     // a terminal `done` here would hide a tools callback that never ran.
     assert.equal(record.stage, 'tools-pending', 'the mount names the pending tools state')
     assert.equal(typeof record.at, 'string')
@@ -445,8 +449,33 @@ test('listHighTierUse returns the newest records from the store log', async () =
   store.log.list = async (limit) => { limits.push(limit); return list(limit) }
   const rows = await service.listHighTierUse()
   assert.deepEqual(rows.map((row) => row.id), ['u3', 'u2', 'u1'], 'newest first, straight from the store log')
-  assert.deepEqual(limits, [50])
+  assert.deepEqual(limits, [10], 'the window is the ten newest records')
   assert.deepEqual(await service.listHighTierUse(), rows, 'a read with no side effects')
+})
+
+test('the high-tier log keeps only the ten newest records: an eleventh write drops the oldest', async () => {
+  // Storage mode: the dropped record leaves the table, not just the window.
+  const { store } = await makeRoster()
+  const entry = (i) => ({
+    id: `u${String(i).padStart(2, '0')}`,
+    at: `2026-11-22T12:${String(i).padStart(2, '0')}:00.000Z`,
+    sessionId: 's1',
+    templateId: 't1',
+    templateName: 'Reviewer',
+    memberName: 'reviewer',
+    reason: 'template pins a high-tier model',
+  })
+  for (let i = 1; i <= 11; i++) await store.log.add(entry(i))
+  assert.deepEqual((await store.log.list()).map((row) => row.id),
+    ['u11', 'u10', 'u09', 'u08', 'u07', 'u06', 'u05', 'u04', 'u03', 'u02'],
+    'ten newest, the first write gone')
+  assert.equal((await store.log.list(500)).length, 10, 'the cap is on storage, not on the read window')
+
+  // Memory mode: the same retention.
+  const memory = openRosterStore({ get: () => undefined }, recordingStatus())
+  for (let i = 1; i <= 11; i++) await memory.log.add(entry(i))
+  assert.equal((await memory.log.list(500)).length, 10, 'memory mode keeps ten too')
+  assert.equal((await memory.log.list())[0].id, 'u11')
 })
 
 test('degrades to memory store with storage-degraded status', async () => {
@@ -528,6 +557,8 @@ test('apply registers the service over the domain store and closes the domain on
     const constructed = []
     setServiceFactoryForTests((ctx, store) => { constructed.push({ ctx, store }) })
     await apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    assert.equal(constructed.length, 0, 'service waits for the storage inject')
+    host.injects[0].fn({ get: () => storage })
     assert.equal(constructed.length, 1, 'service constructed exactly once')
     assert.equal(constructed[0].ctx, host.ctx, 'service receives the plugin ctx')
     assert.equal(typeof constructed[0].store.all, 'function', 'service receives the opened store')
@@ -582,6 +613,8 @@ test('a rejected domain open never dangles: recorded, mount completes, ops fail 
     let factoryRan = 0
     setServiceFactoryForTests(() => { factoryRan += 1 })
     apply(host.ctx, { exposeAgentTools: { get: () => true } })
+    assert.equal(factoryRan, 0, 'service registration waits for the storage inject')
+    host.injects[0].fn({ get: () => host.ctx.get('storageDomain') })
     assert.equal(factoryRan, 1, 'service registration ran — the mount completed')
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).stage, 'tools-pending', 'mount proceeds past the open failure up to the tools stage')
     await new Promise((resolve) => setImmediate(resolve))
@@ -673,7 +706,8 @@ test('apply containment: a service failure writes wire-failed, rethrows, and sti
     setServiceFactoryForTests(() => { throw new Error('boom') })
     // Real cordis runs the effect body synchronously, so the contained
     // rethrow escapes apply() as a synchronous throw (loud failed load).
-    assert.throws(() => apply(host.ctx, { exposeAgentTools: true }), /boom/)
+    apply(host.ctx, { exposeAgentTools: true })
+    assert.throws(() => host.injects[0].fn({ get: () => storage }), /boom/)
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).stage, 'wire-failed')
     // The failure path's dispose() rides a microtask: flush before asserting.
     await new Promise((resolve) => setImmediate(resolve))

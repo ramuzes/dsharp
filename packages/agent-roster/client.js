@@ -1036,6 +1036,38 @@ window.__ModuleLoader__.load({
      * reasons and the list re-reads after each successful write.
      */
     /**
+     * The Settings navigation icon for the roster section: the Lucide "bot"
+     * outline, drawn in the owner's `size` and the shell's current colour
+     * (the nav row tints its icon by active state). Registered on
+     * `settings.section.icon` under the section's own id
+     * (ui-settings contract/slots.ts:82-89: the shell keeps its default
+     * glyph when no icon is registered for that id).
+     * @param {any} props - `{ size: number, active: boolean }` owner props.
+     */
+    function RosterSectionIcon(props) {
+      const size = typeof props?.size === 'number' ? props.size : 16
+      return h('svg', {
+        xmlns: 'http://www.w3.org/2000/svg',
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 2,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        'data-agent-roster-section-icon': '',
+      },
+        h('path', { d: 'M12 8V4H8' }),
+        h('rect', { x: 4, y: 8, width: 16, height: 12, rx: 2 }),
+        h('path', { d: 'M2 14h2' }),
+        h('path', { d: 'M20 14h2' }),
+        h('path', { d: 'M15 13v2' }),
+        h('path', { d: 'M9 13v2' }))
+    }
+
+    /**
      * The settings.section entry: renders through the Settings page's
      * `settings.section.view` factory with `{ id, close }` owner props
      * (ui-settings contract/slots.ts:17-27) — no `view` gate and no session
@@ -1625,6 +1657,12 @@ window.__ModuleLoader__.load({
           { name: 'settings.section', id: 'agent-roster', order: 40, locale: NS, label: () => t('settings.nav') },
           RosterSettingsSection,
         )), 'dsh-agent-roster: settings section')
+        // The nav glyph for that entry: same id as the section, so the shell
+        // addresses it; without this the row shows the default gear.
+        ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register(
+          { name: 'settings.section.icon', id: 'agent-roster', locale: NS, label: () => t('settings.nav') },
+          RosterSectionIcon,
+        )), 'dsh-agent-roster: settings section icon')
         ctx.effect(() => injectStyles(), 'dsh-agent-roster: styles')
       },
     }

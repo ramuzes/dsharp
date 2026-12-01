@@ -72,6 +72,13 @@ export const HighTierUse = z.object({
   reason: z.string().min(1),
 })
 
+/**
+ * How many high-tier dispatch records the log keeps. The list exists to
+ * check recent escalations against the plan, so it is a bounded recent-history
+ * window: an eleventh record drops the oldest instead of growing the file.
+ */
+export const HIGH_TIER_USE_KEEP = 10
+
 /** The roster storage domain (feishu-gateway bindingDomain pattern). */
 export const rosterDomain = defineDomain({
   name: 'agent_roster',
@@ -208,10 +215,25 @@ export function openRosterStore(scope, status) {
   }
   const add = async (record) => {
     const t = await logTable()
-    if (t === undefined) { memory.log.push(record); return }
+    if (t === undefined) {
+      memory.log.push(record)
+      if (memory.log.length > HIGH_TIER_USE_KEEP) memory.log.splice(0, memory.log.length - HIGH_TIER_USE_KEEP)
+      return
+    }
     await t.put(record.id, record)
+    // Retention: the log is a recent-history view, not an audit trail. Keep
+    // the newest HIGH_TIER_USE_KEEP records and drop what the eleventh write
+    // pushed out — in the table, so the file does not grow without bound.
+    const overflow = newestFirst(
+      [...t.keys()].flatMap((key) => {
+        const rec = t.get(key)
+        return rec === undefined ? [] : [rec]
+      }),
+      Number.POSITIVE_INFINITY,
+    ).slice(HIGH_TIER_USE_KEEP)
+    for (const rec of overflow) await t.delete(rec.id)
   }
-  const list = async (limit = 50) => {
+  const list = async (limit = HIGH_TIER_USE_KEEP) => {
     const t = await logTable()
     if (t === undefined) return newestFirst([...memory.log], limit)
     const rows = [...t.keys()].flatMap((key) => {

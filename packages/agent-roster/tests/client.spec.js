@@ -774,6 +774,23 @@ test('the roster manager registers one settings.section entry under the loader r
   assert.equal(entry.declaration.order, 40)
 })
 
+test('the roster manager registers a bot icon on settings.section.icon under the same section id', () => {
+  const { recorded, harness } = applyPlugin({})
+  const entry = recorded.registers.find(({ declaration }) => declaration.name === 'settings.section.icon')
+  assert.ok(entry, 'one settings.section.icon entry')
+  assert.equal(entry.declaration.id, 'agent-roster', 'addressed by the section id (the shell ignores other ids)')
+  assert.equal(recorded.injects.includes('settings.section.icon'), true)
+  const vdom = harness.render(entry.Component, { size: 16, active: false })
+  const svg = find(vdom, (node) => node.props?.['data-agent-roster-section-icon'] !== undefined)
+  assert.ok(svg, 'the icon renders an svg')
+  assert.equal(svg.type, 'svg')
+  assert.equal(svg.props.width, 16, 'sized by the owner prop')
+  assert.equal(svg.props.stroke, 'currentColor', 'tinted by the nav row (active state)')
+  assert.ok(svg.props['aria-hidden'], 'decorative: the row label names the section')
+  const large = harness.render(entry.Component, { size: 20, active: true })
+  assert.equal(find(large, (node) => node.props?.['data-agent-roster-section-icon'] !== undefined).props.width, 20)
+})
+
 test('the card lists records with the model chip and the updated time', async () => {
   const view = await mountSection()
   const ids = findAll(view.vdom, (node) => typeof node.props?.['data-agent-roster-row'] === 'string')

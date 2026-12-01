@@ -51,13 +51,16 @@ export const Config = Schema.object({
 
 /**
  * Mount the plugin. Stage sequence (status file, engram pattern): apply →
- * wire-ready → (storage-degraded when the host exposes no storageDomain) →
+ * wire-ready → storage-pending → (storage-degraded when the inject scope
+ * still has no storageDomain; storage-open-failed when open() rejects) →
  * service-registered → done → tools-pending → tools-registered (from the
  * tools inject callback; its detail records whether the authoring pair was
  * included), or tools-failed with the error text (a contained registration
- * failure, rethrown). A host that never provides the injected services stops
- * at tools-pending — an honest, visible state instead of a terminal `done` — or wire-failed with the error text, rethrown
- * so a dead mount stays loud rather than silently degrading
+ * failure, rethrown). The store opens inside inject(['storageDomain']) so a
+ * late service is waited for, not missed by a one-shot get(). A host that
+ * never provides an injected service stops at storage-pending or
+ * tools-pending. wire-failed carries the error text and is rethrown so a
+ * dead mount stays loud rather than silently degrading
  * (packages/gitlab/index.js noteStage pattern; AGENTS.md containment rule).
  * The tools stage lands AFTER `done` on purpose: the file keeps only the
  * latest record, so a finished mount must still name its tools state.
@@ -73,23 +76,30 @@ export function apply(ctx, config) {
 
   ctx.effect(() => {
     let store = undefined
+    let disposeStore = undefined
     try {
       // The ONLY config read in this file — through the unwrap helper,
       // never raw (a wrapper-typed field must not crash the boot path).
       // The authoring pair is gated on this value; roster_spawn is not.
       const exposeAgentTools = readBoolean(config.exposeAgentTools)
       status.write('wire-ready', { exposeAgentTools })
-
-      // Template store over the optional storageDomain service (memory
-      // fallback + storage-degraded record when absent — lib/store.js), and
-      // the `agentRoster` remote the client calls for CRUD. A cordis Service
-      // self-registers with ctx and its lifecycle follows the fiber (the
-      // chrome-cdp registerStatus / feishu apply construction pattern).
-      store = openRosterStore(ctx, status)
+      // Do not open the store here. ctx.get('storageDomain') at effect time
+      // misses a service provided later in boot and then never retries; the
+      // 2026-11-30 mount stayed in memory and the Settings list hid the file.
+      // inject(['storageDomain']) runs once the service is active and re-runs
+      // if it changes (cordis registry.ts inject).
+      status.write('storage-pending')
       // The dialog stages its member request here; the /roster command (its
-      // own inject callback below) takes it (ADR-0012).
-      const staging = createStaging()
-      // The lead's created members, for resident reuse (ADR-0013): one
+      // own inject callback below) takes it (ADR-0012). The store, the
+      // service and both callbacks live in the storage inject so none of
+      // them can bind a memory store created before the domain exists.
+      ctx.inject(['storageDomain'], (storageScope) => {
+        try {
+        const domain = storageScope?.storageDomain ?? storageScope?.get?.('storageDomain')
+        store = openRosterStore({ get: (name) => (name === 'storageDomain' ? domain : undefined) }, status)
+        disposeStore = () => store?.dispose?.()
+        const staging = createStaging()
+        // The lead's created members, for resident reuse (ADR-0013): one
       // registry per mount, shared by the tool and the command so a member
       // either of them created can take the other's next task.
       const registry = createMemberRegistry()
@@ -160,13 +170,25 @@ export function apply(ctx, config) {
         }
       })
 
-      // Release the opened domain with this fiber (caller-owns-handle,
-      // lib/store.js dispose) so a remount never hits 'already-open'.
-      return () => { store?.dispose?.() }
+        // Release the opened domain with this inject fiber (caller-owns-handle,
+        // lib/store.js dispose) so a remount never hits 'already-open'.
+        return () => { store?.dispose?.() }
+        } catch (error) {
+          // The callback runs after the effect's try has returned. Contain the
+          // failure here: release the domain, name the stage, rethrow.
+          disposeStore?.()
+          status.write('wire-failed', String(error))
+          throw error
+        }
+      })
+
+      // The effect disposer covers an unload that happens before the inject
+      // callback's own disposer runs (the test host calls it directly).
+      return () => { disposeStore?.() }
     } catch (error) {
       // Same containment as the mount path: name the stage, release what already
       // opened, then rethrow — a dead mount stays loud.
-      store?.dispose?.()
+      disposeStore?.()
       status.write('wire-failed', String(error))
       throw error
     }
