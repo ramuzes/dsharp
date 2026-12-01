@@ -20,7 +20,7 @@
  */
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { assembleTaskMessage, findIdleMember, modelKeyOf } from './members.js'
-import { resolveMemberModel } from './tiers.js'
+import { parseModelChoice, resolveMemberModel, tierOfModel } from './tiers.js'
 import { readString } from './wire.js'
 
 // Model validation lives in lib/tiers.js; re-exported for its existing importers.
@@ -177,9 +177,13 @@ export async function resolveTemplateRef(store, reference) {
  * tree, allocate a free sibling name, and hand the rendered template to
  * `subagents.startActivation` with parent delivery.
  *
- * The child's model is resolved by lib/tiers.js: the dialog's explicit choice
- * (object, or `null` to inherit) wins, else the requested `tier` selects the
- * template's stored model (base may inherit). The activation's
+ * The child's model: the dialog's per-spawn choice is applied HERE — an
+ * explicit object is validated (`parseModelChoice`, refused when invalid) and
+ * reported as the tier it equals (`tierOfModel`, else `custom`); `null`
+ * inherits on the standard tier. Without a choice the requested `tier` is
+ * resolved by lib/tiers.js from the template's stored models (cheap / high
+ * without their own model fall back to the standard route, `fallback: true`).
+ * The activation's
  * `result` promise is owned by the runtime for parent delivery; the manager
  * acknowledges it itself (manager.ts:897 `void activation.result.promise.catch`),
  * so not awaiting it here cannot dangle an unhandled rejection.
@@ -188,16 +192,17 @@ export async function resolveTemplateRef(store, reference) {
  * @param {{ subagents?: object, registry?: object }} deps - optional host services
  *   (test seam/DI); `registry` is the lead's created-member registry
  *   (lib/members.js). Without it nothing is ever reused.
- * @param {{ agent?: object, template: object, task?: unknown, tier?: 'base' | 'high', model?: import('./store.js').ModelRef | null }} input - the
+ * @param {{ agent?: object, template: object, task?: unknown, tier?: 'cheap' | 'standard' | 'high', model?: import('./store.js').ModelRef | null }} input - the
  *   calling agent, the resolved template record, the optional task, the
- *   optional tier (default base), and the dialog's optional per-spawn model
- *   choice (object or null; wins over the tier).
- * @returns {Promise<{ name: string, childSessionId?: string, model: object | null, tier: 'base' | 'high' | 'custom', reused: boolean }>}
+ *   optional tier (default standard), and the dialog's optional per-spawn
+ *   model choice (object or null; wins over the tier).
+ * @returns {Promise<{ name: string, childSessionId?: string, model: object | null, tier: 'cheap' | 'standard' | 'high' | 'custom', fallback: boolean, reused: boolean }>}
  *   the activation's model-facing name, the child session id when exposed,
- *   the applied model (null = inherited), the tier it resolved to, and
+ *   the applied model (null = inherited), the tier requested or matched, whether
+ *   a fallback route was used (always false for a dialog choice), and
  *   `reused` (true when an idle resident member took the request).
- * @throws {RemoteError} `roster/no-subagents`, `roster/bad-request`,
- *   `roster/no-high-tier-model`.
+ * @throws {RemoteError} `roster/no-subagents`, `roster/bad-request` (tier
+ *   outside TIERS, invalid explicit model).
  * @throws {Error} when `input.agent` is absent (tool misuse, not a data error).
  */
 export async function spawnFromTemplate(scope, deps, input) {
@@ -213,10 +218,22 @@ export async function spawnFromTemplate(scope, deps, input) {
     throw new RemoteError('roster/bad-request', 'template is required / template 不能为空', { field: 'template' })
   }
 
-  // The route comes from the tier (or the dialog's explicit model); an
-  // invalid stored model degrades to inherit there, a refused `high` throws
-  // before anything starts.
-  const { model, tier } = resolveMemberModel(template, { tier: input?.tier, model: input?.model })
+  // The dialog's explicit choice is applied by this caller (the resolver
+  // knows tiers only): a refused choice throws before anything starts. Without
+  // one the tier resolves from the stored models; an unusable stored model
+  // degrades to inherit there.
+  let model, tier, fallback
+  if (input?.model === null) {
+    model = null
+    tier = 'standard'
+    fallback = false
+  } else if (input?.model !== undefined) {
+    model = parseModelChoice(input.model)
+    tier = tierOfModel(template, model)
+    fallback = false
+  } else {
+    ;({ model, tier, fallback } = resolveMemberModel(template, { tier: input?.tier }))
+  }
 
   const root = subagents.rootOf(agent)
 
@@ -251,7 +268,7 @@ export async function spawnFromTemplate(scope, deps, input) {
         // caller's error: it is not retried with a second member.
         await subagents.sendMessage(root, idle.childId, [{ type: 'text', text: assembleTaskMessage(task) }], { signal })
       }
-      return { name: idle.name, childSessionId: idle.childId, model, tier, reused: true }
+      return { name: idle.name, childSessionId: idle.childId, model, tier, fallback, reused: true }
     }
   }
 
@@ -300,6 +317,7 @@ export async function spawnFromTemplate(scope, deps, input) {
     ...(activation.childId !== undefined ? { childSessionId: activation.childId } : {}),
     model,
     tier,
+    fallback,
     // A creation is never a reuse.
     reused: false,
   }

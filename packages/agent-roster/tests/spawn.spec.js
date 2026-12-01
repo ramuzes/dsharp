@@ -29,7 +29,7 @@ import { slugify, allocateName, assembleMemberOpening, spawnDeliveryOf, resolveT
 import { modelKeyOf, createMemberRegistry, assembleTaskMessage, findIdleMember } from '../lib/members.js'
 import { openRosterStore, RoleTemplate } from '../lib/store.js'
 import { SPAWN, LEAD, isValidChildName, fakeSubagents, child1 } from './helpers/fake-subagents.js'
-import { TIERS, usableModel, sameModel, resolveMemberModel, requireReason } from '../lib/tiers.js'
+import { TIERS, usableModel, sameModel, tierOfModel, resolveMemberModel, requireReason } from '../lib/tiers.js'
 
 /** Fixed timestamp for hand-built records. */
 const T0 = '2026-11-22T12:00:00.000Z'
@@ -50,8 +50,9 @@ function strictScope(services = {}) {
 }
 
 /** The template fixtures. */
-const RESEARCHER = { id: 't1', name: 'Researcher', description: 'Finds sources', prompt: 'You research thoroughly.', defaultModel: null, createdAt: T0, updatedAt: T0 }
-const REVIEWER = { id: 't2', name: 'Reviewer', description: '', prompt: 'You review diffs.', defaultModel: null, createdAt: T0, updatedAt: T0 }
+const NO_ROUTE = { cheapModel: null, standardModel: null, highTierModel: null }
+const RESEARCHER = { id: 't1', name: 'Researcher', description: 'Finds sources', prompt: 'You research thoroughly.', ...NO_ROUTE, createdAt: T0, updatedAt: T0 }
+const REVIEWER = { id: 't2', name: 'Reviewer', description: '', prompt: 'You review diffs.', ...NO_ROUTE, createdAt: T0, updatedAt: T0 }
 
 /**
  * Real in-memory roster store (memory fallback path of openRosterStore): no
@@ -198,19 +199,19 @@ test('the task rides the prompt through the exact separator contract', async () 
   )
 })
 
-test('the template defaultModel becomes agentOptions, effort included', async () => {
+test('the template standardModel becomes agentOptions, effort included', async () => {
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root })
-  const template = RoleTemplate.parse({ ...RESEARCHER, defaultModel: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' } })
+  const template = RoleTemplate.parse({ ...RESEARCHER, standardModel: { provider: 'acme', model: 'strong', reasoningEffort: 'high' } })
   const result = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template })
-  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
-  assert.deepEqual(result.model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
+  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
+  assert.deepEqual(result.model, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
 })
 
 test('a retired or malformed stored model degrades to inherit instead of failing the spawn', async () => {
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root })
-  const template = { ...RoleTemplate.parse(RESEARCHER), defaultModel: { provider: '', model: '' } }
+  const template = { ...RoleTemplate.parse(RESEARCHER), standardModel: { provider: '', model: '' } }
   const result = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template })
   assert.equal('agentOptions' in subagents.activations[0], false)
   assert.equal(result.model, null)
@@ -275,11 +276,14 @@ test('the caller signal is forwarded to startActivation (tool cancellation)', as
 // ---------------------------------------------------------------------------
 // Per-spawn model override (2026-11-25): the user may override the template's
 // model and reasoning effort for one member. Precedence: explicit object or
-// null beats the template default; an omitted choice keeps the default.
+// null beats the template default; an omitted choice keeps the default. The
+// override is applied by spawnFromTemplate itself (the caller), not by the
+// tier resolver: an explicit model is reported as the tier it equals, else
+// 'custom'; null inherits on the standard tier. Neither is a fallback.
 // ---------------------------------------------------------------------------
 
 /** A template carrying a default route, so overrides have something to beat. */
-const ROUTED = { ...RESEARCHER, defaultModel: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' } }
+const ROUTED = { ...RESEARCHER, standardModel: { provider: 'acme', model: 'strong', reasoningEffort: 'high' } }
 
 test('an explicit per-spawn model overrides the template default, effort included', async () => {
   const root = { id: 'root-1', name: LEAD }
@@ -291,6 +295,18 @@ test('an explicit per-spawn model overrides the template default, effort include
   })
   assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'acme', model: 'cheap', reasoningEffort: 'low' })
   assert.deepEqual(result.model, { provider: 'acme', model: 'cheap', reasoningEffort: 'low' })
+  assert.deepEqual({ tier: result.tier, fallback: result.fallback }, { tier: 'custom', fallback: false })
+})
+
+test('an explicit per-spawn model equal to a stored tier model is reported as that tier', async () => {
+  const root = { id: 'root-1', name: LEAD }
+  const subagents = fakeSubagents({ root })
+  const result = await spawnFromTemplate(strictScope(), { subagents }, {
+    agent: root,
+    template: RoleTemplate.parse(ROUTED),
+    model: { ...ROUTED.standardModel },
+  })
+  assert.deepEqual({ tier: result.tier, fallback: result.fallback }, { tier: 'standard', fallback: false })
 })
 
 test('an explicit per-spawn model may drop the effort: the template effort does not leak', async () => {
@@ -313,7 +329,7 @@ test('an explicit null model clears the template default: the member inherits th
     model: null,
   })
   assert.equal('agentOptions' in subagents.activations[0], false)
-  assert.equal(result.model, null)
+  assert.deepEqual({ model: result.model, tier: result.tier, fallback: result.fallback }, { model: null, tier: 'standard', fallback: false })
 })
 
 // Characterization: the back-compat half of the matrix. An agent calling the
@@ -322,7 +338,7 @@ test('an omitted model keeps the template default (the pre-override contract)', 
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root })
   await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template: RoleTemplate.parse(ROUTED) })
-  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
+  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
 })
 
 test('an invalid explicit model rejects with roster/bad-request and spawns nothing', async () => {
@@ -341,13 +357,13 @@ test('an invalid explicit model rejects with roster/bad-request and spawns nothi
 })
 
 // ---------------------------------------------------------------------------
-// Tier resolution: the lead names a tier ('base' | 'high') and the plugin
-// resolves it from the template. The dialog's explicit `model` (object or
-// null) still wins and is classified against the stored models.
+// Tier resolution: the lead names a cost tier ('cheap' | 'standard' | 'high')
+// and the plugin resolves it from the template's stored models, falling back
+// to the standard route when the requested tier has no model of its own.
 // ---------------------------------------------------------------------------
 
-/** A template carrying both routes; the two differ in effort only. */
-const TIERED = { ...ROUTED, highTierModel: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'max' } }
+/** A template carrying every route; the standard and high routes differ in effort only. */
+const TIERED = { ...RESEARCHER, cheapModel: { provider: 'acme', model: 'cheap' }, standardModel: ROUTED.standardModel, highTierModel: { provider: 'acme', model: 'strong', reasoningEffort: 'max' } }
 
 test('tier high runs the member on the template\'s high-tier model', async () => {
   const root = { id: 'root-1', name: LEAD }
@@ -357,30 +373,29 @@ test('tier high runs the member on the template\'s high-tier model', async () =>
     template: RoleTemplate.parse(TIERED),
     tier: 'high',
   })
-  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'max' })
-  assert.deepEqual(result.model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'max' })
+  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'acme', model: 'strong', reasoningEffort: 'max' })
+  assert.deepEqual(result.model, { provider: 'acme', model: 'strong', reasoningEffort: 'max' })
   assert.equal(result.tier, 'high')
   assert.equal(result.reused, false)
 })
 
-test('the omitted tier is base, and the result reports it', async () => {
+test('the omitted tier is standard, and the result reports it', async () => {
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root })
   const result = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template: RoleTemplate.parse(TIERED) })
-  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
-  assert.deepEqual({ model: result.model, tier: result.tier, reused: result.reused }, {
-    model: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' }, tier: 'base', reused: false,
+  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
+  assert.deepEqual({ model: result.model, tier: result.tier, fallback: result.fallback, reused: result.reused }, {
+    model: { provider: 'acme', model: 'strong', reasoningEffort: 'high' }, tier: 'standard', fallback: false, reused: false,
   })
 })
 
-test('tier high without a high-tier model rejects typed and spawns nothing', async () => {
+test('tier high without a high-tier model runs on the standard route and reports the fallback', async () => {
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root })
-  await assert.rejects(
-    () => spawnFromTemplate(strictScope(), { subagents }, { agent: root, template: RoleTemplate.parse(ROUTED), tier: 'high' }),
-    (error) => remoteErrorOf(error)?.code === 'roster/no-high-tier-model',
-  )
-  assert.equal(subagents.activations.length, 0)
+  const result = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template: RoleTemplate.parse(ROUTED), tier: 'high' })
+  assert.deepEqual(subagents.activations[0].agentOptions, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
+  assert.deepEqual({ model: result.model, tier: result.tier, fallback: result.fallback },
+    { model: { provider: 'acme', model: 'strong', reasoningEffort: 'high' }, tier: 'high', fallback: true })
 })
 
 test('an unknown tier rejects typed and spawns nothing', async () => {
@@ -393,55 +408,110 @@ test('an unknown tier rejects typed and spawns nothing', async () => {
   assert.equal(subagents.activations.length, 0)
 })
 
-test('a malformed stored high-tier model refuses high and degrades base to inherit', async () => {
+test('malformed stored models never start a member on them: high falls back to inherit, standard inherits', async () => {
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root })
   // Stored data can predate a schema change: an empty provider is schema-legal
-  // but not a usable route. `high` must never start a member on it, and `base`
-  // degrades to inherit rather than failing the spawn.
-  const template = { ...RoleTemplate.parse(RESEARCHER), defaultModel: { provider: '', model: 'x' }, highTierModel: { provider: '', model: 'x' } }
-  await assert.rejects(
-    () => spawnFromTemplate(strictScope(), { subagents }, { agent: root, template, tier: 'high' }),
-    (error) => remoteErrorOf(error)?.code === 'roster/no-high-tier-model',
-  )
-  const result = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template, tier: 'base' })
+  // but not a usable route. `high` must never start a member on it; it falls
+  // back to the (equally unusable) standard route, which degrades to inherit
+  // rather than failing the spawn.
+  const template = { ...RoleTemplate.parse(RESEARCHER), standardModel: { provider: '', model: 'x' }, highTierModel: { provider: '', model: 'x' } }
+  const high = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template, tier: 'high' })
   assert.equal('agentOptions' in subagents.activations[0], false)
-  assert.deepEqual({ model: result.model, tier: result.tier }, { model: null, tier: 'base' })
+  assert.deepEqual({ model: high.model, tier: high.tier, fallback: high.fallback }, { model: null, tier: 'high', fallback: true })
+  const standard = await spawnFromTemplate(strictScope(), { subagents }, { agent: root, template, tier: 'standard' })
+  assert.equal('agentOptions' in subagents.activations[1], false)
+  assert.deepEqual({ model: standard.model, tier: standard.tier, fallback: standard.fallback }, { model: null, tier: 'standard', fallback: false })
 })
 
-test('resolveMemberModel: an explicit model wins and is classified against the stored models', () => {
+/** Routes of the three-tier fixture. */
+const CHEAP = TIERED.cheapModel
+const STANDARD = TIERED.standardModel
+const HIGH = TIERED.highTierModel
+
+test('TIERS names the three cost tiers, cheapest first', () => {
+  assert.deepEqual(TIERS, ['cheap', 'standard', 'high'])
+  assert.equal(Object.isFrozen(TIERS), true)
+})
+
+test('resolveMemberModel: every configured tier resolves to its own route without fallback', () => {
   const template = RoleTemplate.parse(TIERED)
-  assert.deepEqual(TIERS, ['base', 'high'])
-  const high = { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'max' }
-  const custom = { provider: 'acme', model: 'cheap' }
-  assert.deepEqual(resolveMemberModel(template, { model: high, tier: 'base' }), { model: high, tier: 'high' }, 'explicit beats the tier')
-  assert.deepEqual(resolveMemberModel(template, { model: ROUTED.defaultModel }), { model: ROUTED.defaultModel, tier: 'base' })
-  assert.deepEqual(resolveMemberModel(template, { model: custom }), { model: custom, tier: 'custom' })
-  assert.deepEqual(resolveMemberModel(template, {}), { model: ROUTED.defaultModel, tier: 'base' })
-  assert.deepEqual(resolveMemberModel(template, { tier: 'high' }), { model: high, tier: 'high' })
-  // An invalid explicit choice is refused, not silently replaced.
-  assert.throws(() => resolveMemberModel(template, { model: { provider: '', model: 'x' } }), (error) => remoteErrorOf(error)?.code === 'roster/bad-request')
-  assert.throws(() => resolveMemberModel(template, { tier: 'ultra' }), (error) => remoteErrorOf(error)?.code === 'roster/bad-request')
-  // The failure names the template, for the lead's report.
-  assert.throws(() => resolveMemberModel(RoleTemplate.parse(ROUTED), { tier: 'high' }), (error) => {
-    const remote = remoteErrorOf(error)
-    return remote?.code === 'roster/no-high-tier-model' && remote.message.includes('"Researcher"') && remote?.details?.template === 't1'
-  })
-  // Extracted defensive rule: absent or empty provider/model → null.
+  assert.deepEqual(resolveMemberModel(template, { tier: 'cheap' }), { model: CHEAP, tier: 'cheap', fallback: false })
+  assert.deepEqual(resolveMemberModel(template, { tier: 'standard' }), { model: STANDARD, tier: 'standard', fallback: false })
+  assert.deepEqual(resolveMemberModel(template, { tier: 'high' }), { model: HIGH, tier: 'high', fallback: false })
+})
+
+test('the default tier is standard', () => {
+  assert.deepEqual(resolveMemberModel(RoleTemplate.parse(TIERED), {}), { model: STANDARD, tier: 'standard', fallback: false })
+  assert.deepEqual(resolveMemberModel(RoleTemplate.parse(TIERED), { tier: undefined }), { model: STANDARD, tier: 'standard', fallback: false })
+  assert.deepEqual(resolveMemberModel(RoleTemplate.parse(TIERED)), { model: STANDARD, tier: 'standard', fallback: false })
+})
+
+test('an unconfigured cheap or high tier falls back to the standard route and says so', () => {
+  const noCheap = RoleTemplate.parse({ ...TIERED, cheapModel: null })
+  assert.deepEqual(resolveMemberModel(noCheap, { tier: 'cheap' }), { model: STANDARD, tier: 'cheap', fallback: true })
+  const noHigh = RoleTemplate.parse({ ...TIERED, highTierModel: null })
+  assert.deepEqual(resolveMemberModel(noHigh, { tier: 'high' }), { model: STANDARD, tier: 'high', fallback: true })
+})
+
+test('an unusable tier model (empty parts) falls back like an absent one', () => {
+  const template = { ...RoleTemplate.parse(TIERED), cheapModel: { provider: '', model: '' } }
+  assert.deepEqual(resolveMemberModel(template, { tier: 'cheap' }), { model: STANDARD, tier: 'cheap', fallback: true })
+})
+
+test('without a standard model, standard inherits and high still runs its own route', () => {
+  const template = RoleTemplate.parse({ ...TIERED, standardModel: null })
+  assert.deepEqual(resolveMemberModel(template, { tier: 'high' }), { model: HIGH, tier: 'high', fallback: false })
+  assert.deepEqual(resolveMemberModel(template, { tier: 'standard' }), { model: null, tier: 'standard', fallback: false })
+  // cheap keeps its own route: only the standard fallback is gone.
+  assert.deepEqual(resolveMemberModel(template, { tier: 'cheap' }), { model: CHEAP, tier: 'cheap', fallback: false })
+})
+
+test('a template without any model: cheap and high inherit with fallback, standard inherits without', () => {
+  const template = RoleTemplate.parse(RESEARCHER)
+  assert.deepEqual(resolveMemberModel(template, { tier: 'cheap' }), { model: null, tier: 'cheap', fallback: true })
+  assert.deepEqual(resolveMemberModel(template, { tier: 'high' }), { model: null, tier: 'high', fallback: true })
+  assert.deepEqual(resolveMemberModel(template, { tier: 'standard' }), { model: null, tier: 'standard', fallback: false })
+})
+
+test('a tier outside TIERS rejects typed', () => {
+  for (const tier of ['base', 'premium', '', null, 1]) {
+    assert.throws(() => resolveMemberModel(RoleTemplate.parse(TIERED), { tier }), (error) => {
+      const remote = remoteErrorOf(error)
+      return remote?.code === 'roster/bad-request' && remote?.details?.field === 'tier'
+    }, `expected roster/bad-request for ${JSON.stringify(tier)}`)
+  }
+})
+
+test('tierOfModel classifies an explicit route against the stored tier models, else custom', () => {
+  const template = RoleTemplate.parse(TIERED)
+  const custom = { provider: 'acme', model: 'custom' }
+  assert.equal(tierOfModel(template, CHEAP), 'cheap')
+  assert.equal(tierOfModel(template, STANDARD), 'standard')
+  assert.equal(tierOfModel(template, HIGH), 'high')
+  assert.equal(tierOfModel(template, custom), 'custom')
+  assert.equal(tierOfModel(RoleTemplate.parse(RESEARCHER), STANDARD), 'custom')
+})
+
+test('inherit is one route: a dialog member and a standard member of a model-less template share tier and route', () => {
+  // The dialog's `model: null` is applied by spawnFromTemplate as
+  // { model: null, tier: 'standard', fallback: false } — the resolver's own
+  // standard result for a model-less template.
+  assert.deepEqual(resolveMemberModel(RESEARCHER, { tier: 'standard' }), { model: null, tier: 'standard', fallback: false })
+})
+
+test('usableModel and sameModel: the extracted defensive rules', () => {
+  // Absent or empty provider/model → null.
   assert.equal(usableModel(null), null)
   assert.equal(usableModel(undefined), null)
   assert.equal(usableModel({ provider: '', model: 'x' }), null)
   assert.deepEqual(usableModel({ provider: 'acme', model: 'cheap' }), { provider: 'acme', model: 'cheap' })
   // Exact on provider, model and effort; an absent effort equals an empty one.
+  const custom = { provider: 'acme', model: 'cheap' }
   assert.equal(sameModel(custom, { provider: 'acme', model: 'cheap', reasoningEffort: '' }), true)
-  assert.equal(sameModel(ROUTED.defaultModel, high), false)
+  assert.equal(sameModel(STANDARD, HIGH), false)
   assert.equal(sameModel(null, null), true)
   assert.equal(sameModel(null, custom), false)
-})
-
-test('inherit is one route: a dialog member and a base member of a model-less template resolve to the same tier and route', () => {
-  assert.deepEqual(resolveMemberModel(RESEARCHER, { model: null }), { model: null, tier: 'base' })
-  assert.deepEqual(resolveMemberModel(RESEARCHER, { tier: 'base' }), { model: null, tier: 'base' })
 })
 
 test('requireReason trims and refuses blank', () => {
@@ -469,7 +539,7 @@ test('assembleTaskMessage frames the task as new work under an unchanged role, v
 
 test('createMemberRegistry keeps candidates per tree root and template route, in insertion order', () => {
   const registry = createMemberRegistry()
-  const entry = (name) => ({ templateId: 't1', modelKey: 'inherit', name, tier: 'base' })
+  const entry = (name) => ({ templateId: 't1', modelKey: 'inherit', name, tier: 'standard' })
   registry.remember('root-1', 'cs-1', entry('researcher'))
   registry.remember('root-1', 'cs-2', entry('reviewer'))
   registry.remember('root-1', 'cs-3', { templateId: 't1', modelKey: 'acme/cheap@low', name: 'scout', tier: 'custom' })
@@ -540,7 +610,7 @@ test('another model route is another member', async () => {
   const high = await spawn({ task: 'second', tier: 'high' })
   assert.equal(subagents.activations.length, 2)
   assert.equal(subagents.messages.length, 0)
-  assert.deepEqual([base.tier, high.tier], ['base', 'high'])
+  assert.deepEqual([base.tier, high.tier, base.fallback, high.fallback], ['standard', 'high', false, false])
 })
 
 test('a standby request for a role that already stands by returns the member and wakes nobody', async () => {
@@ -556,10 +626,10 @@ test('a standby request for a role that already stands by returns the member and
 test('a model-less template inherits one route and is reused', async () => {
   const { spawn, subagents } = reuseHarness()
   const first = await spawn({ model: null })
-  const second = await spawn({ tier: 'base' })
+  const second = await spawn({ tier: 'standard' })
   assert.equal(subagents.activations.length, 1)
   assert.deepEqual({ reused: second.reused, name: second.name, model: second.model, tier: second.tier },
-    { reused: true, name: first.name, model: null, tier: 'base' })
+    { reused: true, name: first.name, model: null, tier: 'standard' })
 })
 
 test('a member without an exposed session id is never reused and nothing throws', async () => {
@@ -620,7 +690,7 @@ test('findIdleMember: the first registered candidate listed as an inactive child
   const root = { id: 'root-1', name: LEAD }
   const subagents = fakeSubagents({ root, activityOf: (childId) => (childId === 'busy' ? 'running' : 'inactive') })
   const registry = createMemberRegistry()
-  const entry = (name) => ({ templateId: 't1', modelKey: 'inherit', name, tier: 'base' })
+  const entry = (name) => ({ templateId: 't1', modelKey: 'inherit', name, tier: 'standard' })
   registry.remember('root-1', 'gone', entry('gone'))
   registry.remember('root-1', 'busy', entry('busy'))
   registry.remember('root-1', 'idle', entry('idle'))

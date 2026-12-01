@@ -1,11 +1,13 @@
 /**
- * Model tiers (ADR-0013): the lead names a tier — `base` or `high` — and the
- * plugin resolves it from the template's stored models, so the agent can no
- * longer pick an arbitrary route or inherit its own. The user's per-spawn
- * choice in the "+" dialog (an explicit model object, or `null` for inherit)
- * is unchanged; that choice is validated by `parseModelChoice` here and
- * classified against the stored models so reuse (ADR-0013)
- * can key a member by route regardless of who chose it.
+ * Cost tiers (ADR-0013): the lead names a tier — `cheap`, `standard` or
+ * `high` — and the plugin resolves it from the template's stored models, so
+ * the agent can no longer pick an arbitrary route or inherit its own. A tier
+ * without a model of its own falls back to the standard route. The user's
+ * per-spawn choice in the "+" dialog (an explicit model object, or `null` for
+ * inherit) is unchanged; that choice is validated by `parseModelChoice` here
+ * and applied by the caller (lib/spawn.js), which reports its tier through
+ * `tierOfModel` so reuse (ADR-0013) can key a member by route regardless of
+ * who chose it.
  */
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { ModelRef } from './store.js'
@@ -34,8 +36,8 @@ export function parseModelChoice(value) {
   return parsed.data
 }
 
-/** The tiers a lead may request, weakest first. */
-export const TIERS = Object.freeze(['base', 'high'])
+/** The tiers a lead may request, cheapest first. */
+export const TIERS = Object.freeze(['cheap', 'standard', 'high'])
 
 /**
  * The non-empty-model rule, stated once and shared with the WRITE schema's
@@ -74,44 +76,50 @@ export function sameModel(a, b) {
 }
 
 /**
- * Resolve the route one member runs on.
- *
- * Precedence: an explicit `model` — the dialog path — wins and is REFUSED when
- * invalid (the user asked for one particular route); `null` inherits the
- * parent's route. Its tier is `high` or `base` when it equals that stored
- * model, else `custom`; inherit is the `base` tier, so a dialog member and a
- * base member of a model-less template share one route. Otherwise the
- * requested `tier` (default `base`) selects the stored model; `base` on a
- * template without one inherits, while `high` without a usable high-tier
- * model is refused — the lead asked to escalate and must learn it did not.
- *
- * @param {{ id: string, name: string, defaultModel?: unknown, highTierModel?: unknown }} template
- * @param {{ tier?: unknown, model?: unknown }} [choice]
- * @returns {{ model: object | null, tier: 'base' | 'high' | 'custom' }}
- * @throws {RemoteError} `roster/bad-request` (unknown tier, invalid model),
- *   `roster/no-high-tier-model`.
+ * Classify an explicit per-spawn model against a template's stored tier
+ * models: the tier whose model it equals, else `custom`. Exact on provider,
+ * model and effort (`sameModel`).
+ * @param {{ cheapModel?: unknown, standardModel?: unknown, highTierModel?: unknown }} template
+ * @param {object} model - a validated ModelRef.
+ * @returns {'cheap' | 'standard' | 'high' | 'custom'}
  */
-export function resolveMemberModel(template, { tier, model } = {}) {
-  const base = usableModel(template.defaultModel)
-  const high = usableModel(template.highTierModel)
-  if (model === null) return { model: null, tier: 'base' }
-  if (model !== undefined) {
-    const explicit = parseModelChoice(model)
-    return { model: explicit, tier: sameModel(explicit, high) ? 'high' : sameModel(explicit, base) ? 'base' : 'custom' }
-  }
-  if (tier === undefined) tier = 'base'
-  if (!TIERS.includes(tier)) {
+export function tierOfModel(template, model) {
+  if (sameModel(model, usableModel(template.highTierModel))) return 'high'
+  if (sameModel(model, usableModel(template.standardModel))) return 'standard'
+  if (sameModel(model, usableModel(template.cheapModel))) return 'cheap'
+  return 'custom'
+}
+
+/**
+ * Resolve the route one member runs on for a requested cost tier.
+ *
+ * `standard` (the default) is the template's own standard route — null when
+ * it has none (the member inherits the session route); it never reports a
+ * fallback. `cheap` and `high` run on their own model when it is usable; an
+ * absent or unusable one falls back to the standard route and reports
+ * `fallback: true` — the lead asked for a tier the template does not
+ * configure, and must learn which route it got. The result's `tier` is the
+ * tier REQUESTED (the route it resolved to is `model`), so a caller can tell
+ * a fallback from a direct hit without comparing models.
+ *
+ * The dialog's per-spawn override is NOT applied here: the caller validates it
+ * (`parseModelChoice`), classifies it (`tierOfModel`) and treats `null` as
+ * inherit on the standard tier.
+ *
+ * @param {{ id: string, name: string, cheapModel?: unknown, standardModel?: unknown, highTierModel?: unknown }} template
+ * @param {{ tier?: unknown }} [choice]
+ * @returns {{ model: object | null, tier: 'cheap' | 'standard' | 'high', fallback: boolean }}
+ * @throws {RemoteError} `roster/bad-request` for a tier outside `TIERS`.
+ */
+export function resolveMemberModel(template, { tier } = {}) {
+  const requested = tier === undefined ? 'standard' : tier
+  if (!TIERS.includes(requested)) {
     throw new RemoteError('roster/bad-request', `tier must be one of ${TIERS.join(', ')} / tier 只能是 ${TIERS.join(', ')}`, { field: 'tier', tier })
   }
-  if (tier === 'high') {
-    if (high === null) {
-      throw new RemoteError('roster/no-high-tier-model',
-        `Template "${readString(template.name)}" has no high-tier model; add one in Settings or use the base tier / 模板「${readString(template.name)}」未配置高阶模型，请在设置中添加或改用 base 档位`,
-        { template: template.id })
-    }
-    return { model: high, tier: 'high' }
-  }
-  return { model: base, tier: 'base' }
+  const standard = usableModel(template.standardModel)
+  const own = usableModel(requested === 'cheap' ? template.cheapModel : requested === 'high' ? template.highTierModel : template.standardModel)
+  if (requested === 'standard' || own !== null) return { model: own, tier: requested, fallback: false }
+  return { model: standard, tier: requested, fallback: true }
 }
 
 /**

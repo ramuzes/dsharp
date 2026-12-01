@@ -41,26 +41,78 @@ export const ModelRef = z.object({
 })
 
 /**
- * One stored role-template record (zod — see the file header for why).
- * `highTierModel` pins a stronger model this template may dispatch through
- * (null = no high-tier path); `reuse` selects what a resident member is
- * reused across: 'role' (any task for the template) or 'task' (one task).
+ * Read-time migration of a template record (cost tiers). Records written by
+ * the two-field build carry `defaultModel`; the three-tier build stores
+ * `cheapModel` / `standardModel` / `highTierModel`. The storage domain
+ * validates every loaded record with this table's valueSchema.parse
+ * (DomainFacility.open → parseRecord, storage-domain src/index.ts:117-141)
+ * and refuses the whole unit on a domain version change, so the migration
+ * lives HERE, on the read path, and the domain version stays 1. A record that
+ * already has its own `standardModel` keeps it; the legacy key never survives
+ * a parse (parsed records never carry both keys).
+ * @param {unknown} value - a raw record as stored.
+ * @returns {unknown} the same record in the three-field shape.
  */
-export const RoleTemplate = z.object({
+export function migrateTemplateRecord(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || !('defaultModel' in value)) return value
+  const { defaultModel, ...rest } = value
+  return rest.standardModel === undefined ? { ...rest, standardModel: defaultModel } : rest
+}
+
+/**
+ * One stored role-template record (zod — see the file header for why).
+ * Three cost tiers, each a ModelRef or null (null = that tier has no route of
+ * its own; lib/tiers.js resolves the fallback): `cheapModel` (cost-saving
+ * tasks), `standardModel` (the template's default route), `highTierModel`
+ * (escalations on a stated basis). `reuse` selects what a resident member is
+ * reused across: 'role' (any task for the template) or 'task' (one task).
+ *
+ * Schema form: a PLAIN z.object, so `.extend` keeps working for the WRITE
+ * schema's refines in lib/roster-service.js (a z.preprocess / .transform /
+ * .overwrite wrapper is not extendable with refinements). The migration is
+ * attached by wrapping `parse`/`safeParse` on this instance only
+ * (`withReadMigration`): the storage domain and every caller parse through
+ * those, so `RoleTemplate.parse(oldRecord)` migrates too, while `.extend`
+ * yields an ordinary object schema of the three nullable fields (its parse
+ * does not migrate — the WRITE schema's callers build the three fields
+ * explicitly). Parsed records are plain objects.
+ */
+export const RoleTemplate = withReadMigration(z.object({
   id: z.string().min(1),
   name: z.string().min(1).max(64),
   description: z.string().max(200).default(''),
   prompt: z.string().min(1),
-  defaultModel: ModelRef.nullable().default(null),
+  cheapModel: ModelRef.nullable().default(null),
+  standardModel: ModelRef.nullable().default(null),
   highTierModel: ModelRef.nullable().default(null),
   reuse: z.enum(['role', 'task']).default('role'),
   createdAt: z.string(),
   updatedAt: z.string(),
-})
+}), migrateTemplateRecord)
+
+/**
+ * Wrap an object schema's `parse`/`safeParse` so each first applies
+ * `migrate` to the input (zod 4 installs these as own properties on the
+ * instance; the wrappers capture the originals). The schema's type, shape and
+ * `.extend` are untouched.
+ * @template {object} T
+ * @param {T & import('zod').ZodObject} schema
+ * @param {(value: unknown) => unknown} migrate
+ * @returns {T}
+ */
+function withReadMigration(schema, migrate) {
+  const { parse, safeParse } = schema
+  Object.defineProperty(schema, 'parse', { value: (value) => parse.call(schema, migrate(value)) })
+  Object.defineProperty(schema, 'safeParse', { value: (value) => safeParse.call(schema, migrate(value)) })
+  return schema
+}
 
 /**
  * One high-tier dispatch log entry: appended each time a template's pinned
  * high-tier model was actually used to spawn or reuse a member.
+ * `appliedModel` is the route the member ran on — the high-tier model, or the
+ * standard route when `high` fell back to it (lib/tiers.js); null on records
+ * written before the field existed.
  */
 export const HighTierUse = z.object({
   id: z.string().min(1),
@@ -70,6 +122,7 @@ export const HighTierUse = z.object({
   templateName: z.string(),
   memberName: z.string(),
   reason: z.string().min(1),
+  appliedModel: ModelRef.nullable().default(null),
 })
 
 /**

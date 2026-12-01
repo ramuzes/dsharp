@@ -28,7 +28,7 @@ import { remoteErrorOf, remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { apply, Config, setServiceFactoryForTests } from '../index.js'
 import { readString, readBoolean } from '../lib/wire.js'
 import { createStaging } from '../lib/staging.js'
-import { openRosterStore, RoleTemplate } from '../lib/store.js'
+import { openRosterStore, RoleTemplate, HighTierUse, ModelRef } from '../lib/store.js'
 import { AgentRosterService } from '../lib/roster-service.js'
 
 /** Unwrap rule the host code itself uses (defensive: wrapper or plain). */
@@ -79,18 +79,24 @@ const recordingStatus = () => {
 /**
  * Fake KV table mirroring the real KvTableImpl members the store consumes
  * (dsh-storage-domain lib/index.js: get/keys/put/delete; put and delete
- * queue on the domain's write chain and return promises there). put parses
- * through the table's real zod valueSchema — the same validation the real
- * facility runs on every loaded record (DomainFacility.open → parseRecord)
- * — so a record the domain would reject on load never enters the fake.
+ * queue on the domain's write chain and return promises there). put and get
+ * parse through the table's real zod valueSchema — the same validation the
+ * real facility runs on every loaded record (DomainFacility.open →
+ * parseRecord, storage-domain src/index.ts:117-141) — so a record the domain
+ * would reject or migrate on load is rejected or migrated in the fake too.
+ * `seed` stores a value UNPARSED, the way an earlier release left it on disk.
  */
 function makeFakeTable(valueSchema) {
   const records = new Map()
   return {
-    get: (key) => records.get(key),
+    get: (key) => {
+      const raw = records.get(key)
+      return raw === undefined ? undefined : valueSchema.parse(raw)
+    },
     keys: () => [...records.keys()][Symbol.iterator](),
     async put(key, value) { records.set(key, valueSchema.parse(value)) },
     async delete(key) { return records.delete(key) },
+    seed(key, value) { records.set(key, value) },
   }
 }
 
@@ -100,7 +106,7 @@ function makeFakeTable(valueSchema) {
  * and freed on close, like DomainFacility.open/runClose.
  */
 function makeFakeStorageDomain() {
-  const opens = { specs: [], closedCounts: [], names: [] }
+  const opens = { specs: [], closedCounts: [], names: [], domains: new Map() }
   return {
     opens,
     async open(spec) {
@@ -108,7 +114,7 @@ function makeFakeStorageDomain() {
       opens.names.push(spec.name)
       opens.closedCounts.push(0)
       const tables = new Map(Object.entries(spec.tables).map(([name, ts]) => [name, makeFakeTable(ts.valueSchema)]))
-      return {
+      const domain = {
         table(name) {
           const table = tables.get(name)
           if (table === undefined) throw new Error(`domain '${spec.name}' declares no table '${name}'`)
@@ -116,6 +122,8 @@ function makeFakeStorageDomain() {
         },
         async close() { opens.closedCounts[index] += 1 },
       }
+      opens.domains.set(spec.name, domain)
+      return domain
     },
   }
 }
@@ -506,6 +514,78 @@ test('openRosterStore loads records written before the tiers change with role re
   const rec = await store.byId('old')
   assert.equal(rec.highTierModel, null)
   assert.equal(rec.reuse, 'role')
+})
+
+// ---------------------------------------------------------------------------
+// Cost-tier record shape: cheapModel / standardModel / highTierModel. A record
+// written by the two-field build (defaultModel) is migrated on READ, at the
+// schema the storage domain validates with (lib/store.js RoleTemplate).
+// ---------------------------------------------------------------------------
+
+/** A record as the two-field build stored it. */
+const OLD_RECORD = { id: 'a1', name: 'Reviewer', prompt: 'Review diffs.', createdAt: T0, updatedAt: T0 }
+
+test('RoleTemplate.parse migrates defaultModel to standardModel and never keeps both keys', () => {
+  const parsed = RoleTemplate.parse({ ...OLD_RECORD, defaultModel: { provider: 'acme', model: 'strong' } })
+  assert.deepEqual(parsed.standardModel, { provider: 'acme', model: 'strong' })
+  assert.equal(parsed.cheapModel, null)
+  assert.equal(parsed.highTierModel, null)
+  assert.equal('defaultModel' in parsed, false, 'the legacy key is stripped from the parsed record')
+})
+
+test('RoleTemplate.parse yields standardModel null for a null or absent defaultModel', () => {
+  for (const legacy of [{ ...OLD_RECORD, defaultModel: null }, { ...OLD_RECORD }]) {
+    const parsed = RoleTemplate.parse(legacy)
+    assert.equal(parsed.standardModel, null)
+    assert.equal(parsed.cheapModel, null)
+    assert.equal(parsed.highTierModel, null)
+    assert.equal('defaultModel' in parsed, false)
+  }
+})
+
+test('RoleTemplate.parse keeps a record already in the tier shape unchanged', () => {
+  const modern = { ...OLD_RECORD, description: '', cheapModel: { provider: 'acme', model: 'cheap' }, standardModel: { provider: 'acme', model: 'strong' }, highTierModel: null, reuse: 'role' }
+  assert.deepEqual(RoleTemplate.parse(modern), modern)
+  // A record carrying both keys keeps its own standardModel; the legacy key is dropped.
+  const both = { ...modern, defaultModel: { provider: 'acme', model: 'other' } }
+  assert.deepEqual(RoleTemplate.parse(both), modern)
+})
+
+test('RoleTemplate stays a plain object schema: its fields carry no zod effects and it can be extended', () => {
+  const parsed = RoleTemplate.parse(OLD_RECORD)
+  assert.equal(Object.getPrototypeOf(parsed), Object.prototype)
+  // roster-service.js builds its WRITE schema with .extend, refines included —
+  // the form a preprocess/transform/overwrite wrapper cannot offer.
+  const Input = RoleTemplate.extend({ standardModel: ModelRef.refine(() => true).nullable().default(null) })
+  assert.deepEqual(Input.safeParse({ ...OLD_RECORD, standardModel: { provider: 'acme', model: 'strong' } }).success, true)
+  // The extension is an ordinary object schema: it validates the three-field
+  // shape and does not migrate (the WRITE side builds the fields explicitly).
+  assert.equal(Input.safeParse({ ...OLD_RECORD, defaultModel: null }).success, true)
+})
+
+test('HighTierUse.parse fills appliedModel null on records written without it', () => {
+  const parsed = HighTierUse.parse({ id: 'u1', at: T0, sessionId: 's', templateId: 't', templateName: 'Reviewer', memberName: 'reviewer', reason: 'why' })
+  assert.equal(parsed.appliedModel, null)
+  const applied = { provider: 'acme', model: 'strong' }
+  assert.deepEqual(HighTierUse.parse({ id: 'u2', at: T0, sessionId: 's', templateId: 't', templateName: 'Reviewer', memberName: 'reviewer', reason: 'why', appliedModel: applied }).appliedModel, applied)
+})
+
+test('the store round-trips a record in the tier shape with all three fields intact', async () => {
+  const { store } = await makeRoster()
+  const rec = RoleTemplate.parse({ ...OLD_RECORD, id: 'm2', cheapModel: { provider: 'acme', model: 'cheap' }, standardModel: { provider: 'acme', model: 'strong' }, highTierModel: null })
+  await store.put(rec)
+  assert.deepEqual(await store.byId('m2'), rec)
+  assert.deepEqual((await store.all()).map((r) => r.id), ['m2'])
+})
+
+test('the store migrates a legacy record on load through the domain value schema', async () => {
+  const { store, storage } = await makeRoster()
+  // Seed the fake backend the way an earlier release wrote it, bypassing put().
+  const table = storage.opens.domains.get('agent_roster').table('templates')
+  table.seed('legacy', { ...OLD_RECORD, id: 'legacy', defaultModel: { provider: 'acme', model: 'strong' } })
+  const rec = await store.byId('legacy')
+  assert.deepEqual(rec.standardModel, { provider: 'acme', model: 'strong' })
+  assert.equal('defaultModel' in rec, false)
 })
 
 test('the store keeps high-tier use in its own domain, newest first', async () => {
