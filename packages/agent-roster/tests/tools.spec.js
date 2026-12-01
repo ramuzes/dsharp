@@ -473,7 +473,7 @@ test('apply registers the tools inject and all three tools when exposeAgentTools
     assert.equal(record.stage, 'tools-registered')
     assert.equal(record.detail.authoring, true, 'the stage detail records the toggle state')
     // The callback returns its disposal; invoking it unregisters the tools
-    // AND the section (tools first, then the section — reverse of registration).
+    // AND the section (reverse of registration — order pinned below).
     assert.equal(typeof offInject, 'function')
     offInject()
     assert.deepEqual(tools.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'])
@@ -604,6 +604,66 @@ test('the default dispatch policy names all three tiers', () => {
     assert.ok(DEFAULT_DISPATCH_POLICY.includes(tier), tier)
   }
   assert.equal(policySectionName, 'tool:agent-roster-policy')
+})
+
+test('the policy section is registered literal: interpolate === false', async () => {
+  await withStatusFile(async () => {
+    const host = makeFakeHost()
+    setServiceFactoryForTests(() => makeRecordingService())
+    // A user-typed variable-looking token: the section must carry it as
+    // prose, never let the host's interpolate() throw on it.
+    apply(host.ctx, validConfig({ dispatchPolicy: 'Use {{cheap}} for triage.' }))
+    openStorage(host)
+    const { scope, prompt } = makeToolsInjectScope()
+    host.injects[1].fn(scope)
+    assert.equal(prompt.sections[0].interpolate, false, 'PromptSection.interpolate false preserves literal text')
+    assert.equal(prompt.sections[0].text({}), 'Use {{cheap}} for triage.')
+  })
+})
+
+test('a throwing Config getter at the policy gate writes policy-failed, disposes the tools, and rethrows the same error', async () => {
+  await withStatusFile(async (file) => {
+    const host = makeFakeHost()
+    setServiceFactoryForTests(() => makeRecordingService())
+    const boom = new Error('config getter exploded')
+    apply(host.ctx, validConfig({ dispatchPolicy: { get: () => { throw boom } } }))
+    openStorage(host)
+    const { scope, tools, prompt } = makeToolsInjectScope()
+    assert.throws(() => host.injects[1].fn(scope), (error) => error === boom, 'the same error object is rethrown')
+    const record = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(record.stage, 'policy-failed', 'the gate read is part of the policy stage, not tools-failed')
+    assert.equal(record.detail, String(boom))
+    assert.deepEqual(tools.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'],
+      'the tools registered before the gate read are disposed')
+    assert.equal(prompt.sections.length, 0)
+  })
+})
+
+test('the disposer releases in reverse registration order: section, then list, save, spawn', async () => {
+  await withStatusFile(async () => {
+    const host = makeFakeHost()
+    setServiceFactoryForTests(() => makeRecordingService())
+    apply(host.ctx, validConfig({ exposeAgentTools: true }))
+    openStorage(host)
+    // One shared log records the exact release order across both services.
+    const order = []
+    const toolsOf = (name) => () => { order.push(name) }
+    const subagents = makeSubagents()
+    const scope = strictScope({
+      subagents,
+      tools: { register: (tool) => toolsOf(`tool:${tool.name}`) },
+      systemPrompt: { section: () => toolsOf('section:policy') },
+    })
+    const off = host.injects[1].fn(scope)
+    assert.deepEqual(order, [], 'nothing released while mounted')
+    off()
+    assert.deepEqual(order, [
+      'section:policy',
+      'tool:roster_template_list',
+      'tool:roster_template_save',
+      'tool:roster_spawn',
+    ], 'newest registration first — the reverse of the order they were registered in')
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -993,7 +1053,7 @@ test('after both callbacks ran the status record names the tools and the command
     openStorage(host)
     const tools = makeToolsScope()
     const prompt = makePromptService()
-    const scope = strictScope({ ...tools, subagents: makeSubagents(), systemPrompt: prompt.systemPrompt, commands: { register: () => () => {} } })
+    const scope = strictScope({ tools: tools.tools, subagents: makeSubagents(), systemPrompt: prompt.systemPrompt, commands: { register: () => () => {} } })
     for (const callback of host.injects.filter((entry) => !entry.names.includes('storageDomain'))) callback.fn(scope)
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'tools-registered')

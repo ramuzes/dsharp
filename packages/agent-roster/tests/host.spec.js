@@ -208,7 +208,8 @@ test('Config parses {} to exposeAgentTools: true', () => {
   const parsed = Config({})
   assert.equal(unwrap(parsed.exposeAgentTools), true)
   // Structural (non-volatile) per the plan: edits reload the plugin rather
-  // than applying live, so the field parses as a plain value, not a wrapper.
+  // than applying live, so the schema parses to a plain string; the Loader
+  // wraps it later.
   assert.equal(typeof parsed.exposeAgentTools?.get, 'undefined')
 })
 

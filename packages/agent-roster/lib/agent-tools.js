@@ -141,10 +141,10 @@ const policyText = (getPolicy) => () => readString(getPolicy()).trim()
  *     injected on a scope throw on access (AGENTS.md 3).
  * @param {{ authoring?: boolean }} [options] - whether the authoring pair is
  *   registered (the `exposeAgentTools` toggle).
- * @returns {() => void} disposer unregistering every registered tool and the
- *   policy section (tools first, then the section — the reverse of
- *   registration; each off is the exact disposer the service returned — dsh
- *   packages/core/tools/src/index.ts:128, system-prompt src/index.ts:545).
+ * @returns {() => void} disposer unregistering everything in reverse
+ *   registration order (the section, then the tools); each off is the exact
+ *   disposer the service returned — dsh packages/core/tools/src/index.ts:128,
+ *   system-prompt src/index.ts:545.
  */
 export function registerRosterTools(scope, service, deps, options = {}) {
   const offs = []
@@ -310,36 +310,51 @@ export function registerRosterTools(scope, service, deps, options = {}) {
   }
 
   // ---- the dispatch policy (prompt section) --------------------------------
-  // Registered AFTER the tools. A throwing section() (the real one throws a
+  // Registered AFTER the tools. Anything that throws from here — the Config
+  // getter inside the gate read, or section() (the real one throws a
   // TypeError on an invalid definition — dsh system-prompt src/index.ts:546-551)
-  // must not leave the tools half-registered behind a failed mount: this
+  // — must not leave the tools half-registered behind a failed mount: this
   // function owns them until it returns, so it disposes them before
-  // rethrowing the host's error unchanged. `onToolsRegistered` lets the
-  // caller tell this stage apart from a tool failure (both throw from inside
-  // this call, before any disposer exists) so its status record can name
+  // rethrowing the host's error unchanged. `onToolsRegistered` runs before
+  // the gate read so the caller can tell this stage apart from a tool failure
+  // (both throw from inside this call, before any disposer exists) and name
   // policy-failed rather than tools-failed.
   // Skipped when no policy was requested (no thunk) or for a blank policy
   // (the documented "no section" setting).
-  if (getPolicy !== undefined && policyText(getPolicy)() !== '') {
-    deps?.onToolsRegistered?.()
+  if (getPolicy !== undefined) {
     try {
-      offs.push(scope.systemPrompt.section({
-        name: policySectionName,
-        order: 2365, // after gitlab tool:gitlab (2360), before TOOL_GOAL (2400)
-        text: policyText(getPolicy),
-      }))
-    } catch (error) {
-      for (const off of offs) {
-        try { off() } catch { /* disposer of an already-torn-down fiber */ }
+      // Before the gate read: a throwing Config getter must also count as
+      // the policy stage (the flag is only consulted on a throw).
+      deps?.onToolsRegistered?.()
+      if (policyText(getPolicy)() !== '') {
+        offs.push(scope.systemPrompt.section({
+          name: policySectionName,
+          order: 2365, // after gitlab tool:gitlab (2360), before TOOL_GOAL (2400)
+          // The text is user-editable, so it is registered LITERAL:
+          // interpolate false (PromptSection.interpolate, system-prompt
+          // src/index.ts:80-81) keeps a `{{…}}` typed on the Plugins page
+          // from throwing every lead assembly (interpolate(), :399-421).
+          interpolate: false,
+          text: policyText(getPolicy),
+        }))
       }
+    } catch (error) {
+      disposeAll(offs)
       throw error
     }
   }
 
-  // Disposal order is the reverse of registration: tools, then the section.
-  return () => {
-    for (const off of offs) {
-      try { off() } catch { /* disposer of an already-torn-down fiber */ }
-    }
+  return () => { disposeAll(offs) }
+}
+
+/**
+ * Run every disposer in REVERSE registration order (the section first, then
+ * the tools, newest tool first), each guarded: a disposer of an
+ * already-torn-down fiber must not mask the ones after it.
+ * @param {Array<() => void>} offs
+ */
+function disposeAll(offs) {
+  for (let i = offs.length - 1; i >= 0; i--) {
+    try { offs[i]() } catch { /* disposer of an already-torn-down fiber */ }
   }
 }

@@ -130,8 +130,9 @@ export function apply(ctx, config) {
       // edits apply after a plugin reload, not live. The dispatch policy — the
       // text behind roster_spawn's "the dispatch policy in your instructions"
       // — is a system-prompt section (lib/policy.js) registered on this same
-      // callback, because the host provides `systemPrompt` wherever it
-      // provides `tools` (both are hard injects here). All three names are
+      // callback, so `systemPrompt` is injected as a hard dependency: on a
+      // host that does not provide it the callback never runs and the mount
+      // sits at tools-pending. All three names are
       // injected on purpose — accessing one on a scope that did not inject it
       // throws in cordis ("cannot get property ... without inject") — the
       // airboard/engram registration pattern (packages/airboard/index.js:245,
