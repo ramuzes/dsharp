@@ -16,8 +16,9 @@
  *     purpose: if the request was lost (host remount, expiry) the command
  *     answers its usage instead of silently adding a member with the template
  *     defaults and none of the user's choices (review 2026-11-25);
- *   - typed: `/roster <template name or id>` — that template, its default
- *     model, no task (a standby member).
+ *   - typed: `/roster <template name or id>` — that template, its standard
+ *     model (or the session model when it has none), no task (a standby
+ *     member).
  * A typed argument beside a pending dialog request must name the same
  * template; the command refuses otherwise and the request stays pending.
  *
@@ -73,7 +74,7 @@ export function createRosterCommand({ store, staging, spawn }) {
       try {
         let template
         if (staged === undefined) {
-          // Typed use: that template, its base model, no task.
+          // Typed use: that template, its standard-tier model, no task.
           template = await resolveTemplateRef(store, typed)
         } else {
           // A typed argument beside a pending dialog request must name the same
@@ -98,7 +99,8 @@ export function createRosterCommand({ store, staging, spawn }) {
         const result = await spawn({
           agent: invocation.agent,
           template,
-          // An unstaged (typed) run leaves both unset: template base model, no task.
+          // An unstaged (typed) run leaves both unset: the template's standard
+          // tier, no task.
           ...(staged === undefined ? {} : { task: readString(staged.task), model: staged.model }),
           signal: invocation.signal,
         })

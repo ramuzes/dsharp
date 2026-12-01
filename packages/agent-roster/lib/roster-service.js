@@ -20,7 +20,7 @@ import { RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protoc
 import { readString } from './wire.js'
 import { HIGH_TIER_USE_KEEP, ModelRef, RoleTemplate, freshId } from './store.js'
 import { parseModelChoice, resolveTemplateRef } from './spawn.js'
-import { nonEmptyModel, usableModel } from './tiers.js'
+import { nonEmptyModel } from './tiers.js'
 
 /**
  * Refusal message of the WRITE schema's model refines. The rule itself is
@@ -32,17 +32,25 @@ import { nonEmptyModel, usableModel } from './tiers.js'
 const MODEL_PARTS_MESSAGE = 'provider and model must be non-empty'
 
 /**
- * The WRITE schema: the stored record shape plus the rule that a default model
+ * The WRITE schema: the stored record shape plus the rule that a tier model
  * is a usable route — empty provider or model parts are refused here, where
- * both callers (the Settings editor and roster_template_save) meet, instead of
- * being stored and refused only at spawn time. Deliberately stricter than the
- * READ schema (`RoleTemplate`): a record written before this rule must still
- * load, and one bad record must never take the whole roster listing down.
+ * both callers (the Settings editor and roster_template_save) meet, instead
+ * of being stored and refused only at spawn time. Each tier field carries
+ * its own refine so a refused issue still names the offending field (the
+ * extend replaces the field; the base's default is not inherited, which is
+ * fine because saveTemplate always supplies all three). Deliberately
+ * stricter than the READ schema (`RoleTemplate`): a record written before
+ * this rule must still load, and one bad record must never take the whole
+ * roster listing down.
  */
 const RoleTemplateInput = RoleTemplate.extend({
-  defaultModel: ModelRef.refine(nonEmptyModel, MODEL_PARTS_MESSAGE).nullable().default(null),
-  highTierModel: ModelRef.refine(nonEmptyModel, MODEL_PARTS_MESSAGE).nullable().default(null),
+  cheapModel: ModelRef.refine(nonEmptyModel, MODEL_PARTS_MESSAGE).nullable(),
+  standardModel: ModelRef.refine(nonEmptyModel, MODEL_PARTS_MESSAGE).nullable(),
+  highTierModel: ModelRef.refine(nonEmptyModel, MODEL_PARTS_MESSAGE).nullable(),
 })
+
+/** One tier field of a write, under the patch rule. */
+const tierField = (input, existing, key) => (input?.[key] === undefined ? existing?.[key] ?? null : input[key])
 
 /** Prototype marker key the protocol reads (REMOTE_METHOD_DESCRIPTOR). */
 const REMOTE_METHODS = '@deepseek-ai/dsh-typert-protocol/remote-methods'
@@ -75,13 +83,15 @@ export class AgentRosterService extends TypertRemoteService {
    * write while `id` and `createdAt` stay stable. Optional fields are
    * patch-semantics: omitted keys keep their stored values on update (an
    * explicit value — including `null` — always applies), so a caller that
-   * sends only `prompt` does not silently reset `description`/`defaultModel`.
-   * The tier fields follow the same rule. One pair-level rule is enforced on
-   * the EFFECTIVE values after the merge: a high-tier model needs a usable
-   * base model (`roster/bad-request`, field `highTierModel`), so the high
-   * tier is always an escalation FROM a configured route — never off the
-   * inherited parent model.
-   * @param {{ id?: string, name: string, description?: string, prompt: string, defaultModel?: import('zod').z.infer<typeof ModelRef> | null, highTierModel?: import('zod').z.infer<typeof ModelRef> | null, reuse?: 'role' | 'task' }} input
+   * sends only `prompt` does not silently reset `description`/`standardModel`.
+   * The three tier fields (`cheapModel`, `standardModel`, `highTierModel`)
+   * each follow the same rule, independently: a template whose standard
+   * model is null (the member inherits the session model) may still carry
+   * a cheap and a high-tier model. A legacy `defaultModel` key in the input
+   * is IGNORED here (controller ruling): the only Remote caller is this
+   * plugin's client, which sends `standardModel`; records written by the
+   * two-field build are migrated on READ by `RoleTemplate` instead.
+   * @param {{ id?: string, name: string, description?: string, prompt: string, cheapModel?: import('./store.js').ModelRef | null, standardModel?: import('./store.js').ModelRef | null, highTierModel?: import('./store.js').ModelRef | null, reuse?: 'role' | 'task' }} input
    * @Remote
    */
   async saveTemplate(input) {
@@ -103,33 +113,27 @@ export class AgentRosterService extends TypertRemoteService {
         `Template name "${name}" is already taken / 模板名称 "${name}" 已被占用`, { name })
     }
     const now = new Date().toISOString()
-    // Patch semantics: an omitted key keeps the stored value, an explicit
-    // value (null included) always applies — same as defaultModel.
-    const highTierModel = input?.highTierModel === undefined ? existing?.highTierModel ?? null : input.highTierModel
-    const defaultModel = input?.defaultModel === undefined ? existing?.defaultModel ?? null : input.defaultModel
-    // usableModel is the spawn's own "is this a route" read (lib/tiers.js):
-    // a legacy record whose stored base has empty parts counts as no base.
-    if (usableModel(highTierModel) !== null && usableModel(defaultModel) === null) {
-      throw new RemoteError('roster/bad-request',
-        'a high-tier model requires a base model / 配置高阶模型前请先配置基础模型', { field: 'highTierModel' })
-    }
     let record
+    // Patch semantics, per field: an omitted key keeps the stored value, an
+    // explicit value (null included) always applies. `input.defaultModel`
+    // is deliberately never read (see the JSDoc).
     try {
       record = RoleTemplateInput.parse({
         ...(existing ?? {}),
         name,
         description: input?.description === undefined ? existing?.description ?? '' : readString(input.description),
         prompt,
-        defaultModel,
-        highTierModel,
+        cheapModel: tierField(input, existing, 'cheapModel'),
+        standardModel: tierField(input, existing, 'standardModel'),
+        highTierModel: tierField(input, existing, 'highTierModel'),
         reuse: input?.reuse === undefined ? existing?.reuse ?? 'role' : input.reuse,
         id: targetId,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       })
     } catch (error) {
-      // Shape/length failures (name > 64, malformed defaultModel or
-      // highTierModel, reuse outside the enum, …).
+      // Shape/length failures (name > 64, malformed tier models, reuse
+      // outside the enum, …).
       const issues = error?.issues?.map((issue) => ({ path: issue.path.join('.'), message: issue.message }))
       throw new RemoteError('roster/bad-request',
         `Template fields rejected / 模板字段不合法: ${issues?.map((i) => `${i.path}: ${i.message}`).join('; ') ?? String(error)}`,

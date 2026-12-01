@@ -20,13 +20,19 @@
  * own read (listTemplates + exact match, the store's byName semantics) and
  * a match reuses the existing record's id, so the save updates instead of
  * tripping roster/name-taken; omitted optional fields keep their stored
- * values (service patch semantics), default_model / high_tier_model null
- * clears them.
+ * values (service patch semantics), a `null` cheap_model / standard_model /
+ * high_tier_model clears its stored tier. There is no `id` parameter: the
+ * upsert is by name only. (The tools library's implicit parameter root is
+ * open by design — dsh-tools README, "The implicit parameter root is open" —
+ * so a stray legacy `default_model` argument is not an INVALID_ARGS; it maps
+ * nowhere and never reaches the service.)
  *
- * roster_spawn takes a model TIER, never a model (ADR-0013): the lead names
- * `base` or `high` and, for `high`, states the escalation basis; the route
- * itself is resolved from the template's stored models by lib/tiers.js, so
- * the lead can no longer pick an arbitrary route or inherit its own.
+ * roster_spawn takes a cost TIER, never a model (ADR-0013): the lead names
+ * `cheap`, `standard` or `high` and, for `high`, states the escalation basis;
+ * the route itself is resolved from the template's stored models by
+ * lib/tiers.js, so the lead can no longer pick an arbitrary route or inherit
+ * its own. A tier the template does not configure runs on the standard route
+ * and reports `fallback: true`.
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { requireReason } from './tiers.js'
@@ -53,9 +59,10 @@ function bounded(payload) {
 
 
 /**
- * Map a tool-facing model parameter (default_model, high_tier_model) to the service's ModelRef key
- * spelling (reasoning_effort → reasoningEffort). undefined stays undefined
- * (omit → patch-semantics preserve) and null stays null (explicit clear).
+ * Map a tool-facing model parameter (cheap_model, standard_model,
+ * high_tier_model) to the service's ModelRef key spelling (reasoning_effort →
+ * reasoningEffort). undefined stays undefined (omit → patch-semantics
+ * preserve) and null stays null (explicit clear).
  */
 function toModelRef(value) {
   if (value === undefined || value === null) return value
@@ -73,11 +80,11 @@ function toModelRef(value) {
  * @param {object} scope - inject scope with `tools` injected (accessing it
  *   on a scope that did not inject it throws in cordis — AGENTS.md 3).
  * @param {{
- *   saveTemplate(input: { id?: string, name: string, description?: string, prompt: string, defaultModel?: import('./store.js').ModelRef | null, highTierModel?: import('./store.js').ModelRef | null, reuse?: 'role' | 'task' }): Promise<import('./store.js').RoleTemplate>,
+ *   saveTemplate(input: { id?: string, name: string, description?: string, prompt: string, cheapModel?: import('./store.js').ModelRef | null, standardModel?: import('./store.js').ModelRef | null, highTierModel?: import('./store.js').ModelRef | null, reuse?: 'role' | 'task' }): Promise<import('./store.js').RoleTemplate>,
  *   listTemplates(): Promise<import('./store.js').RoleTemplate[]>,
  * }} service - the `agentRoster` remote (lib/roster-service.js); only the
  *   two methods above are called.
- * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string }): Promise<void> } }, subagents: object }} deps
+ * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string, appliedModel: import('./store.js').ModelRef | null }): Promise<void> } }, subagents: object }} deps
  *   - the roster store (template resolution) and the subagents runtime the
  *     spawn tool creates members through. Both are passed explicitly because
  *     this callback's inject list is `['tools', 'subagents']` — services not
@@ -97,7 +104,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
   // ---- spawn (the single creation path, ADR-0011) ---------------------------
   register(defineTool({
     name: 'roster_spawn',
-    description: 'Give a task to a team member of a configured role template, creating the member when the role has no idle one. The template carries the member\'s standing instruction and its models; pass the template id from the instruction that asked for this member, or its exact display name. Model tier — every new task starts on the base model; move to high only after one rework on the base model failed to pass, or when the task brief itself names the high tier. The tier follows the task, never the role. Do not restate the template yourself — the template text is used verbatim. Once nothing is left but waiting for members, end your turn: a member\'s completion notice starts your next turn, so do not poll with wait_agent.',
+    description: 'Give a task to a team member of a configured role template, creating the member when the role has no idle one. The template carries three model tiers — cheap, standard (the default) and high; a tier the template does not configure runs on its standard model (fallback). Choose the tier by the task, following the dispatch policy in your instructions. Escalation basis: (1) every new task starts on the tier the policy assigns; (2) move one tier up only after a rework on the lower tier failed to pass; (3) a task brief that names a tier may start there. The tier follows the task, never the role. `reason` is required with tier high. Once nothing is left but waiting for members, end your turn — the runtime starts your next turn when a member settles; do not poll with wait_agent.',
     parameters: {
       template: {
         type: 'string',
@@ -110,8 +117,8 @@ export function registerRosterTools(scope, service, deps, options = {}) {
       },
       tier: {
         type: 'string',
-        enum: ['base', 'high'],
-        description: 'Model tier for this task. Default base. high requires reason.',
+        enum: ['cheap', 'standard', 'high'],
+        description: 'Cost tier for this task: cheap, standard (the default) or high. high requires reason.',
       },
       reason: {
         type: 'string',
@@ -135,15 +142,19 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           agent,
           template,
           task: args?.task,
-          // Omitted stays omitted: spawnFromTemplate defaults it to `base`.
+          // Omitted stays omitted: spawnFromTemplate defaults it to `standard`.
           ...(args?.tier === undefined ? {} : { tier: args.tier }),
           signal: exec?.signal,
         })
-        // High-tier use is audited (ADR-0013): every successful high
-        // dispatch appends one record to the store's dispatch log with the
-        // escalation basis. A log write failure must not undo a member that
-        // already started, so it maps to a warning on the result instead of
-        // failing the dispatch — reported, not swallowed.
+        // High-tier use is audited (ADR-0013): every successful dispatch the
+        // lead REQUESTED as `high` (args.tier — the gate is the request, never
+        // the route the spawn happened to resolve to) appends one record to
+        // the store's dispatch log with the escalation basis and
+        // `appliedModel`: the route the member actually runs on (the
+        // high-tier model, or the standard route on a fallback; null = the
+        // child inherits the session route). A log write failure must not
+        // undo a member that already started, so it maps to a warning on the
+        // result instead of failing the dispatch — reported, not swallowed.
         let warning
         if (args?.tier === 'high') {
           try {
@@ -155,6 +166,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
               templateName: template.name,
               memberName: result.name,
               reason,
+              appliedModel: result.model,
             })
           } catch (error) { warning = `high-tier use was not recorded (${String(error)})` }
         }
@@ -162,8 +174,10 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           name: result.name,
           template: template.name,
           tier: result.tier,
+          fallback: result.fallback,
           reused: result.reused,
-          model: result.model ?? 'inherited from the parent agent',
+          // null = the child inherits the session route.
+          model: result.model,
           ...(reason === undefined ? {} : { reason }),
           ...(warning === undefined ? {} : { warning }),
         })
@@ -178,13 +192,28 @@ export function registerRosterTools(scope, service, deps, options = {}) {
   // ---- save (upsert by exact name) -----------------------------------------
   register(defineTool({
     name: 'roster_template_save',
-    description: 'Create or update one roster role template (upsert by exact name: an existing template with the same name is updated in place, reusing its id). Omitted optional fields keep their stored values on update; default_model / high_tier_model null clears the stored model.',
+    description: 'Create or update one roster role template (upsert by exact name: an existing template with the same name is updated in place, reusing its id). Omitted optional fields keep their stored values on update; cheap_model / standard_model / high_tier_model null clears the stored tier model.',
     parameters: {
       name: { type: 'string', required: true, description: 'Template name, unique across the roster.' },
       description: { type: 'string', description: 'Short human-facing description. Omit to keep the stored value when updating.' },
       prompt: { type: 'string', required: true, description: 'The system prompt members spawned from this template run with.' },
-      default_model: {
-        description: 'Default (base tier) model for members spawned from this template. Omit to keep the stored value when updating; null clears it.',
+      cheap_model: {
+        description: 'Cheap-tier model: used when the lead dispatches with tier cheap. Omit to keep the stored value when updating; null clears it (cheap then runs on the standard model).',
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              provider: { type: 'string', required: true, description: 'Provider id.' },
+              model: { type: 'string', required: true, description: 'Model id within the provider.' },
+              reasoning_effort: { type: 'string', description: 'Optional reasoning effort id.' },
+            },
+          },
+          { type: 'null' },
+        ],
+      },
+      standard_model: {
+        description: 'Standard-tier model, the template\'s default route. Omit to keep the stored value when updating; null means inherit the session model.',
         oneOf: [
           {
             type: 'object',
@@ -199,7 +228,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
         ],
       },
       high_tier_model: {
-        description: 'High-tier model a member runs on when the lead escalates a task to tier high. Omit to keep the stored value when updating; null clears it.',
+        description: 'High-tier model for escalated tasks. Omit to keep the stored value when updating; null clears it (high then runs on the standard model).',
         oneOf: [
           {
             type: 'object',
@@ -231,7 +260,9 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           name: args.name,
           description: args.description,
           prompt: args.prompt,
-          defaultModel: toModelRef(args.default_model),
+          // Omitted keys stay absent (service patch semantics); null clears.
+          ...(args.cheap_model === undefined ? {} : { cheapModel: toModelRef(args.cheap_model) }),
+          ...(args.standard_model === undefined ? {} : { standardModel: toModelRef(args.standard_model) }),
           ...(args.high_tier_model === undefined ? {} : { highTierModel: toModelRef(args.high_tier_model) }),
           ...(args.reuse === undefined ? {} : { reuse: args.reuse }),
         })
@@ -243,7 +274,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
   // ---- list (prompt omitted) ------------------------------------------------
   register(defineTool({
     name: 'roster_template_list',
-    description: "List the roster's role templates as { id, name, description, defaultModel, highTierModel, reuse, updatedAt } — prompt is deliberately omitted to keep context light. Read-only.",
+    description: "List the roster's role templates as { id, name, description, cheapModel, standardModel, highTierModel, reuse, updatedAt } — prompt is deliberately omitted to keep context light. Read-only.",
     parameters: {},
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
@@ -254,7 +285,8 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           id: rec.id,
           name: rec.name,
           description: rec.description,
-          defaultModel: rec.defaultModel,
+          cheapModel: rec.cheapModel,
+          standardModel: rec.standardModel,
           highTierModel: rec.highTierModel,
           reuse: rec.reuse,
           updatedAt: rec.updatedAt,

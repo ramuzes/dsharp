@@ -75,7 +75,7 @@ function makeRecordingService(overrides = {}) {
       calls.saveTemplate.push(input)
       return overrides.saveTemplate ? overrides.saveTemplate(input) : {
         id: 't1', name: input.name, description: '', prompt: input.prompt,
-        defaultModel: null, highTierModel: null, reuse: 'role',
+        cheapModel: null, standardModel: null, highTierModel: null, reuse: 'role',
         createdAt: T0, updatedAt: T0,
       }
     },
@@ -216,7 +216,7 @@ test('save upserts by name: the second save with the same name reuses the id', a
   const second = JSON.parse(await save.execute({
     name: 'Reviewer',
     prompt: 'v2',
-    default_model: { provider: 'p', model: 'm', reasoning_effort: 'high' },
+    standard_model: { provider: 'acme', model: 'strong', reasoning_effort: 'high' },
   }, EXEC))
   assert.equal(second.id, first.id,
     'exact name match reuses the existing record id instead of tripping roster/name-taken')
@@ -226,8 +226,8 @@ test('save upserts by name: the second save with the same name reuses the id', a
   assert.equal(stored.length, 1)
   assert.equal(stored[0].prompt, 'v2')
   assert.equal(stored[0].description, 'd1', 'omitted description preserved (service patch semantics)')
-  assert.deepEqual(stored[0].defaultModel, { provider: 'p', model: 'm', reasoningEffort: 'high' },
-    'default_model maps to defaultModel with reasoning_effort → reasoningEffort')
+  assert.deepEqual(stored[0].standardModel, { provider: 'acme', model: 'strong', reasoningEffort: 'high' },
+    'standard_model maps to standardModel with reasoning_effort → reasoningEffort')
 })
 
 test('save calls the service method with the mapped input and summarizes its return', async () => {
@@ -235,7 +235,7 @@ test('save calls the service method with the mapped input and summarizes its ret
   const scope = makeToolsScope()
   registerRosterTools(scope, service)
   const result = await toolOf(scope, 'roster_template_save').execute(
-    { name: 'Writer', description: 'prose', prompt: 'Write.', default_model: { provider: 'p', model: 'm' } },
+    { name: 'Writer', description: 'prose', prompt: 'Write.', standard_model: { provider: 'acme', model: 'strong' } },
     EXEC)
   // By-name resolution goes through the SAME service read (one operation,
   // two callers): one listTemplates, then one saveTemplate.
@@ -245,16 +245,16 @@ test('save calls the service method with the mapped input and summarizes its ret
     name: 'Writer',
     description: 'prose',
     prompt: 'Write.',
-    defaultModel: { provider: 'p', model: 'm' },
-  }, 'no id key on create; snake_case default_model mapped to defaultModel')
+    standardModel: { provider: 'acme', model: 'strong' },
+  }, 'no id key on create; snake_case standard_model mapped to standardModel; the other tiers omitted')
   assert.deepEqual(JSON.parse(result), { id: 't1', name: 'Writer', updatedAt: T0 })
 })
 
-test('list omits prompt: records carry exactly id, name, description, defaultModel, highTierModel, reuse, updatedAt', async () => {
+test('list omits prompt: records carry exactly id, name, description, cheapModel, standardModel, highTierModel, reuse, updatedAt', async () => {
   const { service } = makeRoster()
   await service.saveTemplate({
     name: 'Reviewer', prompt: 'Review diffs.', description: 'desc',
-    defaultModel: { provider: 'p', model: 'm' },
+    cheapModel: { provider: 'acme', model: 'cheap' }, standardModel: { provider: 'acme', model: 'strong' },
   })
   await service.saveTemplate({ name: 'Writer', prompt: 'Write prose.' })
   const scope = makeToolsScope()
@@ -263,20 +263,20 @@ test('list omits prompt: records carry exactly id, name, description, defaultMod
   assert.equal(records.length, 2)
   assert.deepEqual(records.map((r) => r.name), ['Reviewer', 'Writer'], 'insertion order')
   assert.deepEqual(Object.keys(records[0]).sort(),
-    ['defaultModel', 'description', 'highTierModel', 'id', 'name', 'reuse', 'updatedAt'])
+    ['cheapModel', 'description', 'highTierModel', 'id', 'name', 'reuse', 'standardModel', 'updatedAt'])
   for (const rec of records) {
     assert.equal('prompt' in rec, false, 'prompt deliberately omitted to keep context light')
   }
-  assert.deepEqual(records[0].defaultModel, { provider: 'p', model: 'm' })
-  assert.equal(records[1].defaultModel, null)
-  // Both rows were stored without the tier fields: the read schema fills
-  // them in, and the list carries them (a lead reads a role's high tier
-  // and reuse policy before it decides how to dispatch).
-  assert.equal(records[0].highTierModel, null)
+  assert.deepEqual([records[0].cheapModel, records[0].standardModel, records[0].highTierModel],
+    [{ provider: 'acme', model: 'cheap' }, { provider: 'acme', model: 'strong' }, null],
+    'the three tier models in camelCase')
+  assert.deepEqual([records[1].cheapModel, records[1].standardModel, records[1].highTierModel], [null, null, null])
+  // The list carries reuse too (a lead reads a role's tiers and reuse policy
+  // before it decides how to dispatch).
   assert.equal(records[0].reuse, 'role')
 })
 
-test('roster_template_save passes high_tier_model and reuse; list rows carry highTierModel and reuse', async () => {
+test('roster_template_save passes the three tier models and reuse; list rows carry them', async () => {
   // Pass-through half: the tool maps the snake_case arguments onto the
   // service's input (storing them is the service's job).
   const recording = makeRecordingService()
@@ -284,35 +284,45 @@ test('roster_template_save passes high_tier_model and reuse; list rows carry hig
   registerRosterTools(scope, recording)
   const save = toolOf(scope, 'roster_template_save')
   await save.execute(
-    { name: 'Reviewer', prompt: 'v1', high_tier_model: { provider: 'acme', model: 'capable', reasoning_effort: 'max' }, reuse: 'task' },
+    {
+      name: 'Reviewer', prompt: 'v1',
+      cheap_model: { provider: 'acme', model: 'cheap' },
+      standard_model: { provider: 'acme', model: 'strong' },
+      high_tier_model: { provider: 'acme', model: 'strong', reasoning_effort: 'max' },
+      reuse: 'task',
+    },
     EXEC)
   assert.deepEqual(recording.calls.saveTemplate[0], {
     name: 'Reviewer',
     description: undefined,
     prompt: 'v1',
-    defaultModel: undefined,
-    highTierModel: { provider: 'acme', model: 'capable', reasoningEffort: 'max' },
+    cheapModel: { provider: 'acme', model: 'cheap' },
+    standardModel: { provider: 'acme', model: 'strong' },
+    highTierModel: { provider: 'acme', model: 'strong', reasoningEffort: 'max' },
     reuse: 'task',
-  }, 'high_tier_model maps like default_model; reuse passes as the enum value')
-  // `high_tier_model: null` is the explicit clear, like default_model.
-  await save.execute({ name: 'Reviewer', prompt: 'v2', high_tier_model: null }, EXEC)
-  assert.equal(recording.calls.saveTemplate[1].highTierModel, null)
-  assert.equal(recording.calls.saveTemplate[1].reuse, undefined, 'omitted reuse stays undefined (patch semantics)')
+  }, 'each *_model key maps like the others; reuse passes as the enum value')
+  // `null` is the explicit clear, for each tier key.
+  await save.execute({ name: 'Reviewer', prompt: 'v2', cheap_model: null, high_tier_model: null }, EXEC)
+  assert.deepEqual(recording.calls.saveTemplate[1], {
+    name: 'Reviewer', description: undefined, prompt: 'v2', cheapModel: null, highTierModel: null,
+  }, 'omitted keys stay absent (patch semantics); null maps to null')
 
-  // Row half: the list tool renders both fields of a stored template,
+  // Row half: the list tool renders the three tiers of a stored template,
   // including a high-tier route and a non-default reuse policy.
+  const CHEAP = { provider: 'acme', model: 'cheap' }
+  const STANDARD = { provider: 'acme', model: 'strong' }
+  const HIGH = { provider: 'acme', model: 'strong', reasoningEffort: 'max' }
   const rows = makeRecordingService({
     listTemplates: () => [{
       id: 't1', name: 'Reviewer', description: '', prompt: 'p',
-      defaultModel: { provider: 'acme', model: 'cheap' },
-      highTierModel: { provider: 'acme', model: 'capable', reasoningEffort: 'max' },
+      cheapModel: CHEAP, standardModel: STANDARD, highTierModel: HIGH,
       reuse: 'task', createdAt: T0, updatedAt: T0,
     }],
   })
   const scope2 = makeToolsScope()
   registerRosterTools(scope2, rows)
   const listed = JSON.parse(await toolOf(scope2, 'roster_template_list').execute({}, EXEC))
-  assert.deepEqual(listed[0].highTierModel, { provider: 'acme', model: 'capable', reasoningEffort: 'max' })
+  assert.deepEqual([listed[0].cheapModel, listed[0].standardModel, listed[0].highTierModel], [CHEAP, STANDARD, HIGH])
   assert.equal(listed[0].reuse, 'task')
 })
 
@@ -333,22 +343,50 @@ test('roster_template_save with a misspelled reuse is rejected by the tools libr
   assert.equal((await service.listTemplates()).length, 0, 'nothing stored')
 })
 
-test('save with default_model: null clears the stored model through the tool schema', async () => {
+test('save with standard_model: null clears the stored model through the tool schema', async () => {
   const { service } = makeRoster()
   const scope = makeToolsScope()
   registerRosterTools(scope, service)
   const save = toolOf(scope, 'roster_template_save')
   const first = JSON.parse(await save.execute(
-    { name: 'Reviewer', prompt: 'v1', default_model: { provider: 'p', model: 'm' } }, EXEC))
-  // `default_model: null` rides the oneOf null branch of the real tool
+    { name: 'Reviewer', prompt: 'v1', standard_model: { provider: 'acme', model: 'strong' }, cheap_model: { provider: 'acme', model: 'cheap' } }, EXEC))
+  // `standard_model: null` rides the oneOf null branch of the real tool
   // schema (defineTool validates before execute) and must CLEAR the stored
-  // model, not preserve it — the documented explicit-null contract.
+  // model, not preserve it — the documented explicit-null contract — while
+  // the omitted cheap tier is kept.
   const second = JSON.parse(await save.execute(
-    { name: 'Reviewer', prompt: 'v2', default_model: null }, EXEC))
+    { name: 'Reviewer', prompt: 'v2', standard_model: null }, EXEC))
   assert.equal(second.id, first.id, 'still an upsert by name')
   const [stored] = await service.listTemplates()
-  assert.equal(stored.defaultModel, null, 'explicit null clears the stored model')
+  assert.deepEqual([stored.cheapModel, stored.standardModel, stored.highTierModel],
+    [{ provider: 'acme', model: 'cheap' }, null, null])
   assert.equal(stored.prompt, 'v2')
+})
+
+test('roster_template_save declares exactly seven parameters and no default_model; the key maps nowhere', async () => {
+  // Controller ruling: the save tool is by-name-only (no `id` parameter) and
+  // the legacy `default_model` key is gone — the three tier keys replace it.
+  const recording = makeRecordingService()
+  const scope = makeToolsScope()
+  registerRosterTools(scope, recording)
+  const save = toolOf(scope, 'roster_template_save')
+  assert.deepEqual(Object.keys(save.parameters.properties).sort(),
+    ['cheap_model', 'description', 'high_tier_model', 'name', 'prompt', 'reuse', 'standard_model'])
+  assert.deepEqual(save.parameters.required, ['name', 'prompt'])
+  for (const key of ['cheap_model', 'standard_model', 'high_tier_model']) {
+    // The exact object-or-null shape of a tool-facing model parameter.
+    assert.deepEqual(save.parameters.properties[key].oneOf.map((branch) => branch.type ?? 'null'), ['object', 'null'], key)
+    assert.deepEqual(Object.keys(save.parameters.properties[key].oneOf[0].properties),
+      ['provider', 'model', 'reasoning_effort'], key)
+    assert.equal(save.parameters.properties[key].oneOf[0].additionalProperties, false, `${key} refuses unknown parts`)
+  }
+  // The tools library's implicit parameter root is open by design (dsh-tools
+  // README: "The implicit parameter root is open"), so a stray key is NOT an
+  // INVALID_ARGS; the contract that holds instead: a call that carries the
+  // legacy key reaches the service with no `defaultModel` input at all.
+  await save.execute({ name: 'Reviewer', prompt: 'p', default_model: { provider: 'acme', model: 'cheap' } }, EXEC)
+  assert.equal('defaultModel' in recording.calls.saveTemplate[0], false, 'the legacy key maps nowhere')
+  assert.deepEqual(Object.keys(recording.calls.saveTemplate[0]).sort(), ['description', 'name', 'prompt'])
 })
 
 test('service failures map to model-facing text and never rethrow', async () => {
@@ -469,23 +507,24 @@ test('roster_spawn resolves a template by exact name and creates the member', as
   assert.deepEqual(parsed, {
     name: 'researcher',
     template: 'Researcher',
-    tier: 'base',
+    tier: 'standard',
+    fallback: false,
     reused: false,
-    model: 'inherited from the parent agent',
-  }, 'no `reason` key on a base dispatch')
+    model: null,
+  }, 'standard by default, inherit reported as null, no `reason` key')
 })
 
-test('roster_spawn resolves a template by id and runs the member on the base model', async () => {
+test('roster_spawn resolves a template by id and runs the member on the standard model', async () => {
   const ctx = await spawnToolHarness({
-    template: { name: 'Researcher', prompt: 'You research.', defaultModel: { provider: 'acme', model: 'cheap' } },
+    template: { name: 'Researcher', prompt: 'You research.', standardModel: { provider: 'acme', model: 'strong' } },
   })
   const caller = { id: 'root-1', name: 'lead' }
   ctx.subagents.rootOf = () => caller
   const out = await ctx.tool.execute({ template: ctx.saved.id }, { agent: caller, callId: 'c1' })
-  assert.deepEqual(ctx.subagents.calls.startActivation[0].agentOptions, { provider: 'acme', model: 'cheap' })
+  assert.deepEqual(ctx.subagents.calls.startActivation[0].agentOptions, { provider: 'acme', model: 'strong' })
   assert.deepEqual(JSON.parse(out), {
-    name: 'researcher', template: 'Researcher', tier: 'base', reused: false,
-    model: { provider: 'acme', model: 'cheap' },
+    name: 'researcher', template: 'Researcher', tier: 'standard', fallback: false, reused: false,
+    model: { provider: 'acme', model: 'strong' },
   })
 })
 
@@ -517,10 +556,12 @@ test('roster_spawn is not concurrency-safe; the authoring list tool is', async (
 // roster_spawn: the tier argument (ADR-0013)
 // ---------------------------------------------------------------------------
 
-/** A template with both tiers configured (invented provider/model ids). */
-const BASE_ONLY = { name: 'Researcher', prompt: 'You research.', defaultModel: { provider: 'acme', model: 'cheap' } }
-const HIGH = { provider: 'acme', model: 'capable', reasoningEffort: 'max' }
-const tiered = () => spawnToolHarness({ template: { ...BASE_ONLY, highTierModel: HIGH } })
+/** The tier routes the fixtures use (invented provider/model ids). */
+const CHEAP = { provider: 'acme', model: 'cheap' }
+const STANDARD = { provider: 'acme', model: 'strong' }
+const HIGH = { provider: 'acme', model: 'strong', reasoningEffort: 'max' }
+/** A template with all three tiers configured. */
+const tiered = () => spawnToolHarness({ template: { name: 'Researcher', prompt: 'You research.', cheapModel: CHEAP, standardModel: STANDARD, highTierModel: HIGH } })
 const CALLER = { id: 'root-1', name: 'lead' }
 
 test('roster_spawn has no model parameter; tier and reason are the only model inputs', () => {
@@ -530,29 +571,30 @@ test('roster_spawn has no model parameter; tier and reason are the only model in
   // defineTool compiles the parameter definitions into one JSON schema
   // ({ type, properties, required }) that the tools library validates with.
   const params = spawn.parameters.properties
-  assert.deepEqual(Object.keys(params).sort(), ['reason', 'task', 'template', 'tier'])
+  assert.deepEqual(Object.keys(params), ['template', 'task', 'tier', 'reason'])
   assert.deepEqual(spawn.parameters.required, ['template'])
-  assert.deepEqual(params.tier.enum, ['base', 'high'])
+  assert.deepEqual(params.tier.enum, ['cheap', 'standard', 'high'])
   assert.equal(spawn.description,
-    "Give a task to a team member of a configured role template, creating the member when the role has no idle one. The template carries the member's standing instruction and its models; pass the template id from the instruction that asked for this member, or its exact display name. Model tier — every new task starts on the base model; move to high only after one rework on the base model failed to pass, or when the task brief itself names the high tier. The tier follows the task, never the role. Do not restate the template yourself — the template text is used verbatim. Once nothing is left but waiting for members, end your turn: a member's completion notice starts your next turn, so do not poll with wait_agent.")
+    "Give a task to a team member of a configured role template, creating the member when the role has no idle one. The template carries three model tiers — cheap, standard (the default) and high; a tier the template does not configure runs on its standard model (fallback). Choose the tier by the task, following the dispatch policy in your instructions. Escalation basis: (1) every new task starts on the tier the policy assigns; (2) move one tier up only after a rework on the lower tier failed to pass; (3) a task brief that names a tier may start there. The tier follows the task, never the role. `reason` is required with tier high. Once nothing is left but waiting for members, end your turn — the runtime starts your next turn when a member settles; do not poll with wait_agent.")
 })
 
 test('roster_spawn tier high passes the reason-checked tier and reports it', async () => {
   const ctx = await tiered()
   ctx.subagents.rootOf = () => CALLER
   const out = await ctx.tool.execute(
-    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: '  the base model failed rework once  ' },
+    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: '  the standard model failed rework once  ' },
     { agent: CALLER, callId: 'c1' },
   )
   assert.deepEqual(ctx.subagents.calls.startActivation[0].agentOptions,
-    { provider: 'acme', model: 'capable', reasoningEffort: 'max' }, 'the member runs on the high-tier model')
+    { provider: 'acme', model: 'strong', reasoningEffort: 'max' }, 'the member runs on the high-tier model')
   assert.deepEqual(JSON.parse(out), {
     name: 'researcher',
     template: 'Researcher',
     tier: 'high',
+    fallback: false,
     reused: false,
-    model: { provider: 'acme', model: 'capable', reasoningEffort: 'max' },
-    reason: 'the base model failed rework once',
+    model: { provider: 'acme', model: 'strong', reasoningEffort: 'max' },
+    reason: 'the standard model failed rework once',
   }, 'the reason is reported trimmed')
 })
 
@@ -567,29 +609,62 @@ test('roster_spawn tier high without a reason is refused and spawns nothing', as
   assert.equal(ctx.subagents.calls.startActivation.length, 0)
 })
 
-test('roster_spawn high on a template without a high-tier model reports roster/no-high-tier-model', async () => {
-  const ctx = await spawnToolHarness({ template: BASE_ONLY })
+// ---------------------------------------------------------------------------
+// The tier matrix, through the REAL service, store, tools and spawn.
+// ---------------------------------------------------------------------------
+
+test('tier cheap with a cheap model runs on it: fallback false', async () => {
+  const ctx = await tiered()
   ctx.subagents.rootOf = () => CALLER
-  const out = await ctx.tool.execute(
-    { template: ctx.saved.id, tier: 'high', reason: 'the brief names the high tier' },
-    { agent: CALLER, callId: 'c1' },
-  )
-  assert.match(out, /roster\/no-high-tier-model/, out)
-  assert.equal(ctx.subagents.calls.startActivation.length, 0)
+  const out = await ctx.tool.execute({ template: ctx.saved.id, task: 'triage', tier: 'cheap' }, { agent: CALLER, callId: 'c1' })
+  assert.deepEqual(ctx.subagents.calls.startActivation[0].agentOptions, { provider: 'acme', model: 'cheap' })
+  const parsed = JSON.parse(out)
+  assert.equal(parsed.tier, 'cheap')
+  assert.equal(parsed.fallback, false)
+  assert.deepEqual(parsed.model, CHEAP)
 })
 
-test('a tier outside the enum is rejected by the real tools library before the tool runs', async () => {
+test('tier cheap without a cheap model falls back: fallback true, the standard route in model', async () => {
+  const ctx = await spawnToolHarness({ template: { name: 'Researcher', prompt: 'You research.', standardModel: STANDARD } })
+  ctx.subagents.rootOf = () => CALLER
+  const out = await ctx.tool.execute({ template: ctx.saved.id, task: 'triage', tier: 'cheap' }, { agent: CALLER, callId: 'c1' })
+  assert.deepEqual(ctx.subagents.calls.startActivation[0].agentOptions, { provider: 'acme', model: 'strong' })
+  assert.deepEqual(JSON.parse(out), {
+    name: 'researcher', template: 'Researcher', tier: 'cheap', fallback: true, reused: false, model: STANDARD,
+  })
+})
+
+test('tier high on a template without a high-tier model falls back and logs the applied standard route', async () => {
+  const ctx = await spawnToolHarness({ template: { name: 'Researcher', prompt: 'You research.', standardModel: STANDARD, cheapModel: CHEAP } })
+  ctx.subagents.rootOf = () => CALLER
+  const exec = { agent: { ...CALLER, session: { id: 'caller-session-1' } }, callId: 'c1' }
+  const log = recordingLog(ctx.store)
+  const out = await ctx.tool.execute(
+    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: 'the brief names the high tier' }, exec)
+  assert.deepEqual(ctx.subagents.calls.startActivation[0].agentOptions, { provider: 'acme', model: 'strong' })
+  assert.deepEqual(JSON.parse(out), {
+    name: 'researcher', template: 'Researcher', tier: 'high', fallback: true, reused: false,
+    model: STANDARD, reason: 'the brief names the high tier',
+  })
+  assert.equal(log.calls.add.length, 1, 'a requested high dispatch is recorded even on a fallback')
+  assert.deepEqual(log.calls.add[0].appliedModel, STANDARD, 'appliedModel is the route the member actually runs on')
+})
+
+test('a tier outside the enum — including the former base — is rejected by the real tools library before the tool runs', async () => {
   // The REAL @deepseek-ai/dsh-tools validates arguments against the
   // parameter schema in its execute wrapper (lib/index.js:864): a value
   // outside the enum throws ToolArgsError (INVALID_ARGS) and never reaches
-  // the plugin — the lead cannot name a tier of its own invention.
+  // the plugin — the lead cannot name a tier of its own invention, nor the
+  // retired two-tier vocabulary.
   const ctx = await tiered()
   ctx.subagents.rootOf = () => CALLER
-  await assert.rejects(
-    () => ctx.tool.execute({ template: ctx.saved.id, tier: 'ultra', reason: 'why not' }, { agent: CALLER, callId: 'c1' }),
-    (error) => error?.code === 'INVALID_ARGS' && /"tier"/.test(String(error?.message)),
-    'expected INVALID_ARGS for tier ultra',
-  )
+  for (const tier of ['ultra', 'base']) {
+    await assert.rejects(
+      () => ctx.tool.execute({ template: ctx.saved.id, tier, reason: 'why not' }, { agent: CALLER, callId: 'c1' }),
+      (error) => error?.code === 'INVALID_ARGS' && /"tier"/.test(String(error?.message)),
+      `expected INVALID_ARGS for tier ${tier}`,
+    )
+  }
   assert.equal(ctx.subagents.calls.startActivation.length, 0)
 })
 
@@ -637,32 +712,41 @@ test('a high-tier dispatch writes a record with the reason and session', async (
   const exec = { agent: { id: 'root-1', name: 'lead', session: { id: 'caller-session-1' } }, callId: 'c1' }
   const log = recordingLog(ctx.store)
   const out = await ctx.tool.execute(
-    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: 'base rework failed once' },
+    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: 'standard rework failed once' },
     exec,
   )
   assert.equal(log.calls.add.length, 1, 'exactly one record per successful high dispatch')
   const record = log.calls.add[0]
   assert.deepEqual(Object.keys(record).sort(),
-    ['at', 'id', 'memberName', 'reason', 'sessionId', 'templateId', 'templateName'])
+    ['appliedModel', 'at', 'id', 'memberName', 'reason', 'sessionId', 'templateId', 'templateName'])
+  assert.deepEqual(record.appliedModel, HIGH, 'appliedModel is the high-tier route the member runs on')
   assert.equal(record.sessionId, 'caller-session-1')
   assert.equal(record.templateId, ctx.saved.id)
   assert.equal(record.templateName, 'Researcher')
   assert.equal(record.memberName, 'researcher')
-  assert.equal(record.reason, 'base rework failed once')
+  assert.equal(record.reason, 'standard rework failed once')
   assert.match(record.id, /^[0-9a-f]{10}$/, 'fresh short-random hex id')
   assert.doesNotThrow(() => new Date(record.at), 'at is a parseable timestamp')
   assert.equal(JSON.parse(out).warning, undefined, 'a successful write adds no warning')
 })
 
-test('a base dispatch writes no record', async () => {
+test('a standard dispatch writes no record', async () => {
   const ctx = await tiered()
   ctx.subagents.rootOf = () => CALLER
   const log = recordingLog(ctx.store)
   await ctx.tool.execute(
-    { template: ctx.saved.id, task: 'the easy part' },
+    { template: ctx.saved.id, task: 'the easy part', tier: 'standard' },
     { agent: CALLER, callId: 'c1' },
   )
-  assert.equal(log.calls.add.length, 0, 'only high-tier dispatches are recorded')
+  assert.equal(log.calls.add.length, 0, 'only requested high-tier dispatches are recorded')
+})
+
+test('a cheap dispatch writes no record either', async () => {
+  const ctx = await tiered()
+  ctx.subagents.rootOf = () => CALLER
+  const log = recordingLog(ctx.store)
+  await ctx.tool.execute({ template: ctx.saved.id, task: 'the small part', tier: 'cheap' }, { agent: CALLER, callId: 'c1' })
+  assert.equal(log.calls.add.length, 0)
 })
 
 test('a failed record write reports a warning and keeps the result', async () => {
@@ -671,7 +755,7 @@ test('a failed record write reports a warning and keeps the result', async () =>
   const exec = { agent: { id: 'root-1', name: 'lead', session: { id: 'caller-session-1' } }, callId: 'c1' }
   recordingLog(ctx.store, { reject: true })
   const out = await ctx.tool.execute(
-    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: 'base rework failed once' },
+    { template: ctx.saved.id, task: 'the hard part', tier: 'high', reason: 'standard rework failed once' },
     exec,
   )
   const parsed = JSON.parse(out)
@@ -679,24 +763,45 @@ test('a failed record write reports a warning and keeps the result', async () =>
   // reported — never swallowed, never thrown into the caller.
   assert.equal(parsed.name, 'researcher')
   assert.equal(parsed.tier, 'high')
-  assert.equal(parsed.reason, 'base rework failed once')
+  assert.equal(parsed.reason, 'standard rework failed once')
   assert.match(parsed.warning, /^high-tier use was not recorded \(/)
   assert.ok(parsed.warning.includes('log storage unavailable'), 'the warning carries the error detail')
 })
 
-test('roster_template_save refuses a default model with an empty provider or model', async () => {
+test('roster_template_save refuses a tier model with an empty provider or model through the real service', async () => {
   // The real service over the real store: a stored ref with empty parts is
-  // unusable as a route, so the write boundary rejects it instead of leaving a
-  // default that only fails at spawn time.
+  // unusable as a route, so the write boundary rejects it instead of leaving
+  // a tier that only fails at spawn time — for each of the three keys.
   const { service } = makeRoster()
-  for (const defaultModel of [{ provider: '', model: 'm' }, { provider: 'acme', model: '' }]) {
-    await assert.rejects(
-      () => service.saveTemplate({ name: 'Broken', prompt: 'p', defaultModel }),
-      (error) => error?.code === 'roster/bad-request' && Array.isArray(error?.details?.issues),
-      `expected roster/bad-request for ${JSON.stringify(defaultModel)}`,
-    )
+  const scope = makeToolsScope()
+  registerRosterTools(scope, service)
+  const save = toolOf(scope, 'roster_template_save')
+  for (const key of ['cheap_model', 'standard_model', 'high_tier_model']) {
+    for (const value of [{ provider: '', model: 'cheap' }, { provider: 'acme', model: '' }]) {
+      const out = await save.execute({ name: 'Broken', prompt: 'p', [key]: value }, EXEC)
+      assert.match(out, /roster\/bad-request/, `${key} ${JSON.stringify(value)}`)
+      assert.ok(out.includes('non-empty'), `${key} ${JSON.stringify(value)}: the non-empty rule is named`)
+    }
   }
   assert.equal((await service.listTemplates()).length, 0)
+})
+
+test('tier standard on an inherit-standard template reports model null and leaves the log untouched', async () => {
+  // cheap and high configured, standard null: the member inherits the
+  // session route, no fallback is reported, and nothing is logged.
+  const ctx = await spawnToolHarness({ template: { name: 'Researcher', prompt: 'You research.', cheapModel: CHEAP, highTierModel: HIGH } })
+  ctx.subagents.rootOf = () => CALLER
+  const log = recordingLog(ctx.store)
+  const out = await ctx.tool.execute({ template: ctx.saved.id, task: 'the easy part', tier: 'standard' }, { agent: CALLER, callId: 'c1' })
+  assert.equal(ctx.subagents.calls.startActivation[0].agentOptions, undefined, 'no route: the child inherits the session model')
+  assert.deepEqual(JSON.parse(out), {
+    name: 'researcher', template: 'Researcher', tier: 'standard', fallback: false, reused: false, model: null,
+  })
+  assert.equal(log.calls.add.length, 0)
+  // Omitting the tier is the same standard dispatch.
+  await ctx.tool.execute({ template: ctx.saved.id }, { agent: CALLER, callId: 'c2' })
+  assert.equal(JSON.parse(out).tier, 'standard')
+  assert.equal(log.calls.add.length, 0)
 })
 
 test('roster_spawn without a task creates a standby member that settles silently', async () => {

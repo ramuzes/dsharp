@@ -256,7 +256,7 @@ test('save assigns id and timestamps', async () => {
   assert.match(saved.id, /^[0-9a-f]{10}$/, 'fresh short-random hex id')
   assert.equal(saved.name, 'Reviewer')
   assert.equal(saved.description, '', 'zod default fills description')
-  assert.equal(saved.defaultModel, null, 'zod default fills defaultModel')
+  assert.deepEqual([saved.cheapModel, saved.standardModel, saved.highTierModel], [null, null, null], 'zod defaults fill the three tier fields')
   assert.ok(!Number.isNaN(Date.parse(saved.createdAt)))
   assert.equal(saved.updatedAt, saved.createdAt, 'freshly created record has equal timestamps')
   const listed = await service.listTemplates()
@@ -293,22 +293,22 @@ test('update keeps id bumps updatedAt', async () => {
     name: 'Reviewer',
     prompt: 'v2',
     description: 'touched',
-    defaultModel: { provider: 'p', model: 'm' },
+    standardModel: { provider: 'p', model: 'm' },
   })
   assert.equal(updated.id, first.id, 'id is stable across updates')
   assert.equal(updated.createdAt, first.createdAt, 'createdAt is the create time')
   assert.notEqual(updated.updatedAt, first.updatedAt, 'updatedAt bumps on every write')
   assert.equal(updated.prompt, 'v2')
   assert.equal(updated.description, 'touched')
-  assert.deepEqual(updated.defaultModel, { provider: 'p', model: 'm' })
+  assert.deepEqual(updated.standardModel, { provider: 'p', model: 'm' })
   // Patch semantics: an update that omits optional keys keeps their stored
   // values (Task 5's upsert-by-name tool relies on this), while an explicit
   // null clears them.
   const trimmed = await service.saveTemplate({ id: first.id, name: 'Reviewer', prompt: 'v3' })
   assert.equal(trimmed.description, 'touched', 'omitted description preserved')
-  assert.deepEqual(trimmed.defaultModel, { provider: 'p', model: 'm' }, 'omitted defaultModel preserved')
-  const cleared = await service.saveTemplate({ id: first.id, name: 'Reviewer', prompt: 'v4', defaultModel: null })
-  assert.equal(cleared.defaultModel, null, 'explicit null applies')
+  assert.deepEqual(trimmed.standardModel, { provider: 'p', model: 'm' }, 'omitted standardModel preserved')
+  const cleared = await service.saveTemplate({ id: first.id, name: 'Reviewer', prompt: 'v4', standardModel: null })
+  assert.equal(cleared.standardModel, null, 'explicit null applies')
   // Updating an unknown id is not-found, never a silent create.
   await assert.rejects(
     () => service.saveTemplate({ id: 'nope', name: 'X', prompt: 'y' }),
@@ -337,48 +337,55 @@ test('saveTemplate rejects invalid input with roster/bad-request', async () => {
     () => service.saveTemplate({ name: 'X', prompt: '' }),
     (error) => remoteErrorOf(error)?.code === 'roster/bad-request',
   )
-  // Shape failures (defaultModel missing its model) surface through the same
+  // Shape failures (standardModel missing its model) surface through the same
   // code, with the zod issues attached.
   await assert.rejects(
-    () => service.saveTemplate({ name: 'X', prompt: 'y', defaultModel: { provider: 'p' } }),
+    () => service.saveTemplate({ name: 'X', prompt: 'y', standardModel: { provider: 'p' } }),
     (error) => remoteErrorOf(error)?.code === 'roster/bad-request' && Array.isArray(remoteErrorOf(error).details.issues),
   )
 })
 
-test('saveTemplate stores highTierModel and reuse, patch-semantics on update', async () => {
+test('saveTemplate stores the three tier models, patch-semantics on update', async () => {
   const { service } = await makeRoster()
-  const BASE = { provider: 'acme', model: 'cheap' }
-  const HIGH = { provider: 'acme', model: 'capable', reasoningEffort: 'max' }
+  const CHEAP = { provider: 'acme', model: 'cheap' }
+  const STANDARD = { provider: 'acme', model: 'cheap' }
+  const HIGH = { provider: 'acme', model: 'strong', reasoningEffort: 'max' }
   // Create without the tier fields: zod defaults fill them.
   const bare = await service.saveTemplate({ name: 'Writer', prompt: 'p' })
-  assert.equal(bare.highTierModel, null, 'zod default fills highTierModel')
+  assert.deepEqual([bare.cheapModel, bare.standardModel, bare.highTierModel], [null, null, null], 'zod defaults fill the tier fields')
   assert.equal(bare.reuse, 'role', "zod default fills reuse")
-  // Create with both: stored verbatim and visible through the read side.
+  // Create with all three: stored verbatim and visible through the read side.
   const created = await service.saveTemplate({
-    name: 'Reviewer', prompt: 'v1', defaultModel: BASE, highTierModel: HIGH, reuse: 'task',
+    name: 'Reviewer', prompt: 'v1', cheapModel: CHEAP, standardModel: STANDARD, highTierModel: HIGH, reuse: 'task',
   })
-  assert.deepEqual(created.highTierModel, HIGH)
+  assert.deepEqual([created.cheapModel, created.standardModel, created.highTierModel], [CHEAP, STANDARD, HIGH])
   assert.equal(created.reuse, 'task')
   const [stored] = (await service.listTemplates()).filter((rec) => rec.id === created.id)
-  assert.deepEqual(stored.highTierModel, HIGH, 'highTierModel is persisted, not just echoed')
+  assert.deepEqual([stored.cheapModel, stored.standardModel, stored.highTierModel], [CHEAP, STANDARD, HIGH], 'the tier models are persisted, not just echoed')
   assert.equal(stored.reuse, 'task')
 
-  // Patch semantics, same as defaultModel: omitted keys keep stored values.
+  // Patch semantics per field, same as description: omitted keys keep stored values.
   const touched = await service.saveTemplate({ id: created.id, name: 'Reviewer', prompt: 'v2' })
-  assert.deepEqual(touched.highTierModel, HIGH, 'omitted highTierModel preserved')
+  assert.deepEqual([touched.cheapModel, touched.standardModel, touched.highTierModel], [CHEAP, STANDARD, HIGH], 'omitted tier models preserved')
   assert.equal(touched.reuse, 'task', 'omitted reuse preserved')
-  // An explicit value always applies.
+  // An explicit value on one field always applies and leaves the others.
   const other = { provider: 'acme', model: 'swift' }
   const changed = await service.saveTemplate({
     id: created.id, name: 'Reviewer', prompt: 'v3', highTierModel: other, reuse: 'role',
   })
   assert.deepEqual(changed.highTierModel, other)
   assert.equal(changed.reuse, 'role')
-  // Including an explicit null.
+  assert.deepEqual([changed.cheapModel, changed.standardModel], [CHEAP, STANDARD], 'untouched tiers preserved')
+  // An explicit null clears exactly the field it names.
   const cleared = await service.saveTemplate({ id: created.id, name: 'Reviewer', prompt: 'v4', highTierModel: null })
   assert.equal(cleared.highTierModel, null, 'explicit null clears the high-tier model')
   assert.equal(cleared.reuse, 'role', 'clearing one field leaves the other')
-  assert.deepEqual(cleared.defaultModel, BASE, 'base model untouched')
+  assert.deepEqual([cleared.cheapModel, cleared.standardModel], [CHEAP, STANDARD], 'the other tiers untouched')
+  const clearedStandard = await service.saveTemplate({ id: created.id, name: 'Reviewer', prompt: 'v5', standardModel: null })
+  assert.equal(clearedStandard.standardModel, null)
+  assert.deepEqual(clearedStandard.cheapModel, CHEAP, 'clearing the standard model leaves the cheap one')
+  const clearedCheap = await service.saveTemplate({ id: created.id, name: 'Reviewer', prompt: 'v6', cheapModel: null })
+  assert.equal(clearedCheap.cheapModel, null)
   // A reuse outside the enum is a shape failure with the field named.
   await assert.rejects(
     () => service.saveTemplate({ name: 'X', prompt: 'p', reuse: 'sometimes' }),
@@ -388,55 +395,56 @@ test('saveTemplate stores highTierModel and reuse, patch-semantics on update', a
   assert.equal((await service.listTemplates()).length, 2, 'the refused create stored nothing')
 })
 
-test('saveTemplate refuses a high-tier model without a base model and one with empty parts', async () => {
+test('a template with an inherit-standard may carry cheap and high models', async () => {
+  // No pair rule: the standard route may be null (the member inherits the
+  // session model) while the other tiers are configured.
   const { service } = await makeRoster()
-  const BASE = { provider: 'acme', model: 'cheap' }
-  const HIGH = { provider: 'acme', model: 'capable' }
-  const requiresBase = (error) => {
+  const CHEAP = { provider: 'acme', model: 'cheap' }
+  const HIGH = { provider: 'acme', model: 'strong' }
+  const saved = await service.saveTemplate({ name: 'Reviewer', prompt: 'p', highTierModel: HIGH })
+  assert.equal(saved.standardModel, null)
+  assert.deepEqual(saved.highTierModel, HIGH, 'a high-tier model saves without a standard model')
+  const [stored] = await service.listTemplates()
+  assert.deepEqual([stored.cheapModel, stored.standardModel, stored.highTierModel], [null, null, HIGH], 'persisted as written')
+  // Same on update, and clearing the standard model under a stored high-tier
+  // model is allowed.
+  const withCheap = await service.saveTemplate({ id: saved.id, name: 'Reviewer', prompt: 'p', cheapModel: CHEAP, standardModel: HIGH })
+  await service.saveTemplate({ id: saved.id, name: 'Reviewer', prompt: 'p', standardModel: null })
+  const [after] = await service.listTemplates()
+  assert.deepEqual([after.cheapModel, after.standardModel, after.highTierModel], [CHEAP, null, HIGH])
+  assert.deepEqual(withCheap.standardModel, HIGH)
+})
+
+test('saveTemplate ignores a legacy defaultModel input key', async () => {
+  // Controller ruling: the write boundary ignores `defaultModel` entirely
+  // (the only Remote caller is this plugin's client, which moves to
+  // standardModel); the READ schema migrates records written before.
+  const { service } = await makeRoster()
+  const saved = await service.saveTemplate({ name: 'Reviewer', prompt: 'p', defaultModel: { provider: 'acme', model: 'cheap' } })
+  assert.deepEqual([saved.cheapModel, saved.standardModel, saved.highTierModel], [null, null, null], 'the legacy key is not applied')
+  assert.equal('defaultModel' in saved, false, 'never echoed back')
+  const updated = await service.saveTemplate({ id: saved.id, name: 'Reviewer', prompt: 'v2', defaultModel: { provider: 'acme', model: 'cheap' } })
+  assert.equal(updated.standardModel, null, 'ignored on update too')
+})
+
+test('saveTemplate rejects a tier model with empty parts', async () => {
+  const { service } = await makeRoster()
+  const bad = (field) => (error) => {
     const remote = remoteErrorOf(error)
     return remote?.code === 'roster/bad-request'
-      && remote.details?.field === 'highTierModel'
-      && /requires a base model/.test(remote.message)
-      && /配置高阶模型前请先配置基础模型/.test(remote.message)
+      && remote.details?.issues?.some((issue) => issue.path === field && /non-empty/.test(issue.message))
   }
-  // Create: no base model at all.
-  await assert.rejects(
-    () => service.saveTemplate({ name: 'Reviewer', prompt: 'p', highTierModel: HIGH }),
-    requiresBase,
-  )
-  // Update: the stored base model is an explicit null.
-  const noBase = await service.saveTemplate({ name: 'Writer', prompt: 'p', defaultModel: null })
-  await assert.rejects(
-    () => service.saveTemplate({ id: noBase.id, name: 'Writer', prompt: 'p', highTierModel: HIGH }),
-    requiresBase,
-  )
-  // Update: clearing the base model under the stored high-tier model — the
-  // rule is on the EFFECTIVE pair after the patch merges, not the input alone.
-  const tiered = await service.saveTemplate({
-    name: 'Auditor', prompt: 'p', defaultModel: BASE, highTierModel: HIGH,
-  })
-  await assert.rejects(
-    () => service.saveTemplate({ id: tiered.id, name: 'Auditor', prompt: 'p', defaultModel: null }),
-    requiresBase,
-  )
-  // The refused write left the stored record intact.
-  const [auditor] = (await service.listTemplates()).filter((rec) => rec.id === tiered.id)
-  assert.deepEqual(auditor.defaultModel, BASE)
-  assert.deepEqual(auditor.highTierModel, HIGH)
-
-  // Empty provider or model: an unusable route, refused with the field named.
-  for (const highTierModel of [{ provider: '', model: 'capable' }, { provider: 'acme', model: '' }]) {
-    await assert.rejects(
-      () => service.saveTemplate({ name: 'Broken', prompt: 'p', defaultModel: BASE, highTierModel }),
-      (error) => {
-        const remote = remoteErrorOf(error)
-        return remote?.code === 'roster/bad-request'
-          && remote.details?.issues?.some((issue) => issue.path === 'highTierModel')
-      },
-      `expected roster/bad-request naming highTierModel for ${JSON.stringify(highTierModel)}`,
-    )
+  // Each tier field carries its own refine, so the issue names the field.
+  for (const field of ['cheapModel', 'standardModel', 'highTierModel']) {
+    for (const value of [{ provider: '', model: 'cheap' }, { provider: 'acme', model: '' }]) {
+      await assert.rejects(
+        () => service.saveTemplate({ name: 'Broken', prompt: 'p', [field]: value }),
+        bad(field),
+        `expected roster/bad-request naming ${field} for ${JSON.stringify(value)}`,
+      )
+    }
   }
-  assert.equal((await service.listTemplates()).length, 2, 'no refused create stored a record')
+  assert.equal((await service.listTemplates()).length, 0, 'no refused create stored a record')
 })
 
 test('listHighTierUse returns the newest records from the store log', async () => {
