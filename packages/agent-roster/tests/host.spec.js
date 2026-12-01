@@ -256,7 +256,7 @@ test('save assigns id and timestamps', async () => {
   assert.match(saved.id, /^[0-9a-f]{10}$/, 'fresh short-random hex id')
   assert.equal(saved.name, 'Reviewer')
   assert.equal(saved.description, '', 'zod default fills description')
-  assert.deepEqual([saved.cheapModel, saved.standardModel, saved.highTierModel], [null, null, null], 'zod defaults fill the three tier fields')
+  assert.deepEqual([saved.cheapModel, saved.standardModel, saved.highTierModel], [null, null, null], 'an unsupplied tier field is stored null (service patch default)')
   assert.ok(!Number.isNaN(Date.parse(saved.createdAt)))
   assert.equal(saved.updatedAt, saved.createdAt, 'freshly created record has equal timestamps')
   const listed = await service.listTemplates()
@@ -348,11 +348,11 @@ test('saveTemplate rejects invalid input with roster/bad-request', async () => {
 test('saveTemplate stores the three tier models, patch-semantics on update', async () => {
   const { service } = await makeRoster()
   const CHEAP = { provider: 'acme', model: 'cheap' }
-  const STANDARD = { provider: 'acme', model: 'cheap' }
+  const STANDARD = { provider: 'acme', model: 'swift' }
   const HIGH = { provider: 'acme', model: 'strong', reasoningEffort: 'max' }
-  // Create without the tier fields: zod defaults fill them.
+  // Create without the tier fields: the service's patch rule stores each as null.
   const bare = await service.saveTemplate({ name: 'Writer', prompt: 'p' })
-  assert.deepEqual([bare.cheapModel, bare.standardModel, bare.highTierModel], [null, null, null], 'zod defaults fill the tier fields')
+  assert.deepEqual([bare.cheapModel, bare.standardModel, bare.highTierModel], [null, null, null], 'unsupplied tier fields are stored null')
   assert.equal(bare.reuse, 'role', "zod default fills reuse")
   // Create with all three: stored verbatim and visible through the read side.
   const created = await service.saveTemplate({

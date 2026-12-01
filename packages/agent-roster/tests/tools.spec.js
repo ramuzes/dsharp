@@ -799,8 +799,11 @@ test('tier standard on an inherit-standard template reports model null and leave
   })
   assert.equal(log.calls.add.length, 0)
   // Omitting the tier is the same standard dispatch.
-  await ctx.tool.execute({ template: ctx.saved.id }, { agent: CALLER, callId: 'c2' })
-  assert.equal(JSON.parse(out).tier, 'standard')
+  const out2 = await ctx.tool.execute({ template: ctx.saved.id }, { agent: CALLER, callId: 'c2' })
+  assert.deepEqual(JSON.parse(out2), {
+    name: 'researcher', template: 'Researcher', tier: 'standard', fallback: false, reused: false, model: null,
+  }, 'an omitted tier is a standard dispatch')
+  assert.equal(ctx.subagents.calls.startActivation.length, 2, 'a second member: the tasked one is not idle')
   assert.equal(log.calls.add.length, 0)
 })
 

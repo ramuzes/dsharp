@@ -23,8 +23,9 @@
  * values (service patch semantics), a `null` cheap_model / standard_model /
  * high_tier_model clears its stored tier. There is no `id` parameter: the
  * upsert is by name only. (The tools library's implicit parameter root is
- * open by design — dsh-tools README, "The implicit parameter root is open" —
- * so a stray legacy `default_model` argument is not an INVALID_ARGS; it maps
+ * open by design — dsh-tools README.md:93-95, "The implicit parameter root
+ * is open" (parameterSchemaSpecToJsonSchema / validateArgs,
+ * lib/index.js:845, :826) — so a stray legacy `default_model` argument is not an INVALID_ARGS; it maps
  * nowhere and never reaches the service.)
  *
  * roster_spawn takes a cost TIER, never a model (ADR-0013): the lead names
@@ -57,6 +58,28 @@ function bounded(payload) {
   return text.slice(0, MAX_OUTPUT_CHARS) + TRUNCATION_MARKER
 }
 
+
+/**
+ * One tool-facing model parameter: an exact `{ provider, model,
+ * reasoning_effort? }` object or null (the explicit clear). The three tier
+ * keys differ only in their description.
+ * @param {string} description
+ */
+const MODEL_PARAM = (description) => ({
+  description,
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        provider: { type: 'string', required: true, description: 'Provider id.' },
+        model: { type: 'string', required: true, description: 'Model id within the provider.' },
+        reasoning_effort: { type: 'string', description: 'Optional reasoning effort id.' },
+      },
+    },
+    { type: 'null' },
+  ],
+})
 
 /**
  * Map a tool-facing model parameter (cheap_model, standard_model,
@@ -197,51 +220,9 @@ export function registerRosterTools(scope, service, deps, options = {}) {
       name: { type: 'string', required: true, description: 'Template name, unique across the roster.' },
       description: { type: 'string', description: 'Short human-facing description. Omit to keep the stored value when updating.' },
       prompt: { type: 'string', required: true, description: 'The system prompt members spawned from this template run with.' },
-      cheap_model: {
-        description: 'Cheap-tier model: used when the lead dispatches with tier cheap. Omit to keep the stored value when updating; null clears it (cheap then runs on the standard model).',
-        oneOf: [
-          {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              provider: { type: 'string', required: true, description: 'Provider id.' },
-              model: { type: 'string', required: true, description: 'Model id within the provider.' },
-              reasoning_effort: { type: 'string', description: 'Optional reasoning effort id.' },
-            },
-          },
-          { type: 'null' },
-        ],
-      },
-      standard_model: {
-        description: 'Standard-tier model, the template\'s default route. Omit to keep the stored value when updating; null means inherit the session model.',
-        oneOf: [
-          {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              provider: { type: 'string', required: true, description: 'Provider id.' },
-              model: { type: 'string', required: true, description: 'Model id within the provider.' },
-              reasoning_effort: { type: 'string', description: 'Optional reasoning effort id.' },
-            },
-          },
-          { type: 'null' },
-        ],
-      },
-      high_tier_model: {
-        description: 'High-tier model for escalated tasks. Omit to keep the stored value when updating; null clears it (high then runs on the standard model).',
-        oneOf: [
-          {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              provider: { type: 'string', required: true, description: 'Provider id.' },
-              model: { type: 'string', required: true, description: 'Model id within the provider.' },
-              reasoning_effort: { type: 'string', description: 'Optional reasoning effort id.' },
-            },
-          },
-          { type: 'null' },
-        ],
-      },
+      cheap_model: MODEL_PARAM('Cheap-tier model: used when the lead dispatches with tier cheap. Omit to keep the stored value when updating; null clears it (cheap then runs on the standard model).'),
+      standard_model: MODEL_PARAM('Standard-tier model, the template\'s default route. Omit to keep the stored value when updating; null means inherit the session model.'),
+      high_tier_model: MODEL_PARAM('High-tier model for escalated tasks. Omit to keep the stored value when updating; null clears it (high then runs on the standard model).'),
       reuse: {
         type: 'string',
         enum: ['role', 'task'],
