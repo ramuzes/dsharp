@@ -78,7 +78,9 @@ export function sameModel(a, b) {
 /**
  * Classify an explicit per-spawn model against a template's stored tier
  * models: the tier whose model it equals, else `custom`. Exact on provider,
- * model and effort (`sameModel`).
+ * model and effort (`sameModel`). Precedence high → standard → cheap when a
+ * stored model is configured for more than one tier; it only affects the
+ * reported tier NAME, never the route.
  * @param {{ cheapModel?: unknown, standardModel?: unknown, highTierModel?: unknown }} template
  * @param {object} model - a validated ModelRef.
  * @returns {'cheap' | 'standard' | 'high' | 'custom'}
@@ -116,8 +118,10 @@ export function resolveMemberModel(template, { tier } = {}) {
   if (!TIERS.includes(requested)) {
     throw new RemoteError('roster/bad-request', `tier must be one of ${TIERS.join(', ')} / tier 只能是 ${TIERS.join(', ')}`, { field: 'tier', tier })
   }
-  const standard = usableModel(template.standardModel)
-  const own = usableModel(requested === 'cheap' ? template.cheapModel : requested === 'high' ? template.highTierModel : template.standardModel)
+  const own = requested === 'cheap' ? usableModel(template.cheapModel)
+    : requested === 'high' ? usableModel(template.highTierModel)
+      : usableModel(template.standardModel)
+  const standard = requested === 'standard' ? own : usableModel(template.standardModel)
   if (requested === 'standard' || own !== null) return { model: own, tier: requested, fallback: false }
   return { model: standard, tier: requested, fallback: true }
 }

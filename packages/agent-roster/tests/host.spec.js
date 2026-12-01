@@ -533,6 +533,16 @@ test('RoleTemplate.parse migrates defaultModel to standardModel and never keeps 
   assert.equal('defaultModel' in parsed, false, 'the legacy key is stripped from the parsed record')
 })
 
+test('RoleTemplate.parseAsync migrates a legacy record the same way as parse', async () => {
+  // Every parse entry point must migrate: an unwrapped parseAsync would hand
+  // back standardModel null for a record that has a legacy default route.
+  const legacy = { ...OLD_RECORD, defaultModel: { provider: 'acme', model: 'strong' } }
+  const parsed = await RoleTemplate.parseAsync(legacy)
+  assert.deepEqual(parsed, RoleTemplate.parse(legacy))
+  assert.deepEqual(parsed.standardModel, { provider: 'acme', model: 'strong' })
+  assert.equal('defaultModel' in parsed, false)
+})
+
 test('RoleTemplate.parse yields standardModel null for a null or absent defaultModel', () => {
   for (const legacy of [{ ...OLD_RECORD, defaultModel: null }, { ...OLD_RECORD }]) {
     const parsed = RoleTemplate.parse(legacy)

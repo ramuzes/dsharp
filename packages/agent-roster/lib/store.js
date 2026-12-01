@@ -70,12 +70,13 @@ export function migrateTemplateRecord(value) {
  * Schema form: a PLAIN z.object, so `.extend` keeps working for the WRITE
  * schema's refines in lib/roster-service.js (a z.preprocess / .transform /
  * .overwrite wrapper is not extendable with refinements). The migration is
- * attached by wrapping `parse`/`safeParse` on this instance only
+ * attached by wrapping `parse`/`safeParse`/`parseAsync` on this instance only
  * (`withReadMigration`): the storage domain and every caller parse through
  * those, so `RoleTemplate.parse(oldRecord)` migrates too, while `.extend`
  * yields an ordinary object schema of the three nullable fields (its parse
  * does not migrate — the WRITE schema's callers build the three fields
- * explicitly). Parsed records are plain objects.
+ * explicitly). Parsed records are plain objects. Every parse entry point on
+ * this instance (`parse`, `safeParse`, `parseAsync`) migrates.
  */
 export const RoleTemplate = withReadMigration(z.object({
   id: z.string().min(1),
@@ -91,19 +92,20 @@ export const RoleTemplate = withReadMigration(z.object({
 }), migrateTemplateRecord)
 
 /**
- * Wrap an object schema's `parse`/`safeParse` so each first applies
- * `migrate` to the input (zod 4 installs these as own properties on the
- * instance; the wrappers capture the originals). The schema's type, shape and
- * `.extend` are untouched.
+ * Wrap an object schema's `parse`, `safeParse` and `parseAsync` so each first
+ * applies the synchronous `migrate` to the raw input (zod 4 installs these as
+ * own properties on the instance; the wrappers capture the originals). The
+ * schema's type, shape and `.extend` are untouched.
  * @template {object} T
  * @param {T & import('zod').ZodObject} schema
  * @param {(value: unknown) => unknown} migrate
  * @returns {T}
  */
 function withReadMigration(schema, migrate) {
-  const { parse, safeParse } = schema
+  const { parse, safeParse, parseAsync } = schema
   Object.defineProperty(schema, 'parse', { value: (value) => parse.call(schema, migrate(value)) })
   Object.defineProperty(schema, 'safeParse', { value: (value) => safeParse.call(schema, migrate(value)) })
+  Object.defineProperty(schema, 'parseAsync', { value: (value) => parseAsync.call(schema, migrate(value)) })
   return schema
 }
 
