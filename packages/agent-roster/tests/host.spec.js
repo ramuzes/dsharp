@@ -30,6 +30,7 @@ import { readString, readBoolean } from '../lib/wire.js'
 import { createStaging } from '../lib/staging.js'
 import { openRosterStore, RoleTemplate, HighTierUse, ModelRef } from '../lib/store.js'
 import { AgentRosterService } from '../lib/roster-service.js'
+import { DEFAULT_DISPATCH_POLICY } from '../lib/policy.js'
 
 /** Unwrap rule the host code itself uses (defensive: wrapper or plain). */
 const unwrap = (v) => typeof v?.get === 'function' ? v.get() : v
@@ -171,7 +172,7 @@ test('apply reads config through wrappers', async () => {
     host.injects[0].fn({ get: () => undefined })
     assert.equal(constructed.length, 1, 'service factory ran once, inside the storage inject')
     assert.equal(host.injects.length, 3, 'the tools callback and the /roster command callback register once storage is in')
-    assert.deepEqual(host.injects[1].names, ['tools', 'subagents'])
+    assert.deepEqual(host.injects[1].names, ['tools', 'subagents', 'systemPrompt'])
     assert.equal(host.effects.length, 1, 'wiring wrapped in exactly one ctx.effect')
     assert.ok(wrapperReads >= 1, 'exposeAgentTools must be read through the wrapper getter')
     const record = JSON.parse(readFileSync(file, 'utf8'))
@@ -211,12 +212,28 @@ test('Config parses {} to exposeAgentTools: true', () => {
   assert.equal(typeof parsed.exposeAgentTools?.get, 'undefined')
 })
 
-test('Config exposes exactly one field: the authoring-tools toggle', () => {
+test('Config exposes exactly two fields: the authoring toggle and the dispatch policy', () => {
   // ADR-0011 removed every draft field: drafting is gone and member creation
-  // is the always-on roster_spawn tool, so nothing else belongs in Config.
+  // is the always-on roster_spawn tool. The cost-tiers change adds the
+  // dispatch policy text (the prompt section behind roster_spawn's tier
+  // choice); nothing else belongs in Config.
   const parsed = Config({})
-  assert.deepEqual(Object.keys(parsed), ['exposeAgentTools'])
+  assert.deepEqual(Object.keys(parsed), ['exposeAgentTools', 'dispatchPolicy'])
   assert.equal(unwrap(parsed.exposeAgentTools), true)
+})
+
+test('Config parses {} to dispatchPolicy: the built-in default, as a plain string; exposeAgentTools unchanged', () => {
+  const parsed = Config({})
+  assert.equal(parsed.dispatchPolicy, DEFAULT_DISPATCH_POLICY, 'the field defaults to the built-in policy')
+  assert.equal(typeof parsed.dispatchPolicy, 'string', 'volatile fields parse to a plain string, not a wrapper')
+  assert.equal(parsed.dispatchPolicy?.get, undefined)
+  assert.equal(unwrap(parsed.exposeAgentTools), true, 'the toggle is untouched')
+})
+
+test('Config keeps an explicitly empty dispatchPolicy as empty string', () => {
+  // An empty policy is the documented "no section" setting: registration is
+  // skipped, so the lead's instructions carry no roster policy at all.
+  assert.equal(Config({ dispatchPolicy: '' }).dispatchPolicy, '')
 })
 
 // ---------------------------------------------------------------------------

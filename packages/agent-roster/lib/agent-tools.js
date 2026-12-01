@@ -34,12 +34,23 @@
  * lib/tiers.js, so the lead can no longer pick an arbitrary route or inherit
  * its own. A tier the template does not configure runs on the standard route
  * and reports `fallback: true`.
+ *
+ * The dispatch policy behind that tier choice is a system-prompt section
+ * registered here (lib/policy.js): `ctx.systemPrompt.section(...)` (dsh
+ * packages/core/system-prompt/src/index.ts:545; the PromptSection type at :65,
+ * its `text` may be a provider evaluated per assembly, :79 / :782) returns the
+ * exact Cordis disposer. The text provider re-reads the volatile
+ * `dispatchPolicy` Config on every assembly, so a Plugins-page edit applies
+ * live. Order 2365 sits after gitlab's `tool:gitlab` 2360
+ * (packages/gitlab/lib/agent-tools.js:97-101) and before the host's
+ * TOOL_GOAL 2400 (system-prompt src/index.ts SECTION_ORDERS).
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { requireReason } from './tiers.js'
 import { freshId } from './store.js'
 import { resolveTemplateRef, spawnFromTemplate } from './spawn.js'
-import { failureText as failure } from './wire.js'
+import { failureText as failure, readString } from './wire.js'
+import { policySectionName } from './policy.js'
 
 /** Plain-text tool output (session-query's TEXT_OUTPUT shape). */
 const TEXT_OUTPUT = {
@@ -97,32 +108,54 @@ function toModelRef(value) {
 }
 
 /**
+ * The policy section's text: the volatile Config read at ASSEMBLY time (the
+ * provider runs on every prompt assembly), unwrapped and trimmed. A blank
+ * value yields '' and the host drops empty sections at render (dsh
+ * system-prompt src/index.ts renderPrompt, :349-352) — though registration is
+ * also skipped up front for a blank current value (see registerRosterTools).
+ * @param {() => unknown} getPolicy - thunk over the raw (possibly wrapped) field.
+ * @returns {() => string} the section's text provider (PromptSection.text).
+ */
+const policyText = (getPolicy) => () => readString(getPolicy()).trim()
+
+/**
  * Register the roster tools: `roster_spawn` always (the "+" flow depends on
- * it), and the authoring pair when `authoring` is true.
+ * it), the authoring pair when `authoring` is true, and the dispatch-policy
+ * prompt section when the policy's current text is non-empty.
  *
- * @param {object} scope - inject scope with `tools` injected (accessing it
- *   on a scope that did not inject it throws in cordis — AGENTS.md 3).
+ * @param {object} scope - inject scope with `tools` and `systemPrompt`
+ *   injected (accessing either on a scope that did not inject it throws in
+ *   cordis — AGENTS.md 3).
  * @param {{
  *   saveTemplate(input: { id?: string, name: string, description?: string, prompt: string, cheapModel?: import('./store.js').ModelRef | null, standardModel?: import('./store.js').ModelRef | null, highTierModel?: import('./store.js').ModelRef | null, reuse?: 'role' | 'task' }): Promise<import('./store.js').RoleTemplate>,
  *   listTemplates(): Promise<import('./store.js').RoleTemplate[]>,
  * }} service - the `agentRoster` remote (lib/roster-service.js); only the
  *   two methods above are called.
- * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string, appliedModel: import('./store.js').ModelRef | null }): Promise<void> } }, subagents: object }} deps
- *   - the roster store (template resolution) and the subagents runtime the
- *     spawn tool creates members through. Both are passed explicitly because
- *     this callback's inject list is `['tools', 'subagents']` — services not
+ * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string, appliedModel: import('./store.js').ModelRef | null }): Promise<void> } }, subagents: object, getPolicy?: () => unknown, onToolsRegistered?: () => void }} deps
+ *   - the roster store (template resolution), the subagents runtime the
+ *     spawn tool creates members through, the thunk reading the volatile
+ *     `dispatchPolicy` Config (the section registers only when it is given),
+ *     and an optional hook run once every tool is registered (right before
+ *     the policy section). Passed explicitly because this callback's inject
+ *     list is `['tools', 'subagents', 'systemPrompt']` — services not
  *     injected on a scope throw on access (AGENTS.md 3).
  * @param {{ authoring?: boolean }} [options] - whether the authoring pair is
  *   registered (the `exposeAgentTools` toggle).
- * @returns {() => void} disposer unregistering every registered tool (each
- *   off is the exact disposer tools.register returned — dsh
- *   packages/core/tools/src/index.ts:128).
+ * @returns {() => void} disposer unregistering every registered tool and the
+ *   policy section (tools first, then the section — the reverse of
+ *   registration; each off is the exact disposer the service returned — dsh
+ *   packages/core/tools/src/index.ts:128, system-prompt src/index.ts:545).
  */
 export function registerRosterTools(scope, service, deps, options = {}) {
   const offs = []
   const register = (tool) => offs.push(scope.tools.register(tool))
   const authoring = options.authoring !== false
   const store = deps?.store
+  // Volatile read on every use, like gitlab's getBaseUrl (never captured).
+  // Only a caller that hands a thunk gets a policy section: the mount
+  // (index.js) always does; a direct caller that passes none is registering
+  // the tools alone, on a scope that may not carry `systemPrompt`.
+  const getPolicy = deps?.getPolicy
 
   // ---- spawn (the single creation path, ADR-0011) ---------------------------
   register(defineTool({
@@ -210,72 +243,100 @@ export function registerRosterTools(scope, service, deps, options = {}) {
     },
   }))
 
-  if (!authoring) return () => { for (const off of offs) { try { off?.() } catch {} } }
-
-  // ---- save (upsert by exact name) -----------------------------------------
-  register(defineTool({
-    name: 'roster_template_save',
-    description: 'Create or update one roster role template (upsert by exact name: an existing template with the same name is updated in place, reusing its id). Omitted optional fields keep their stored values on update; cheap_model / standard_model / high_tier_model null clears the stored tier model.',
-    parameters: {
-      name: { type: 'string', required: true, description: 'Template name, unique across the roster.' },
-      description: { type: 'string', description: 'Short human-facing description. Omit to keep the stored value when updating.' },
-      prompt: { type: 'string', required: true, description: 'The system prompt members spawned from this template run with.' },
-      cheap_model: MODEL_PARAM('Cheap-tier model: used when the lead dispatches with tier cheap. Omit to keep the stored value when updating; null clears it (cheap then runs on the standard model).'),
-      standard_model: MODEL_PARAM('Standard-tier model, the template\'s default route. Omit to keep the stored value when updating; null means inherit the session model.'),
-      high_tier_model: MODEL_PARAM('High-tier model for escalated tasks. Omit to keep the stored value when updating; null clears it (high then runs on the standard model).'),
-      reuse: {
-        type: 'string',
-        enum: ['role', 'task'],
-        description: 'What an idle member of this role is reused for: role (any task of this template, the default) or task (one task, then a new member per task). Omit to keep the stored value when updating.',
+  if (authoring) {
+    // ---- save (upsert by exact name) ---------------------------------------
+    register(defineTool({
+      name: 'roster_template_save',
+      description: 'Create or update one roster role template (upsert by exact name: an existing template with the same name is updated in place, reusing its id). Omitted optional fields keep their stored values on update; cheap_model / standard_model / high_tier_model null clears the stored tier model.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Template name, unique across the roster.' },
+        description: { type: 'string', description: 'Short human-facing description. Omit to keep the stored value when updating.' },
+        prompt: { type: 'string', required: true, description: 'The system prompt members spawned from this template run with.' },
+        cheap_model: MODEL_PARAM('Cheap-tier model: used when the lead dispatches with tier cheap. Omit to keep the stored value when updating; null clears it (cheap then runs on the standard model).'),
+        standard_model: MODEL_PARAM('Standard-tier model, the template\'s default route. Omit to keep the stored value when updating; null means inherit the session model.'),
+        high_tier_model: MODEL_PARAM('High-tier model for escalated tasks. Omit to keep the stored value when updating; null clears it (high then runs on the standard model).'),
+        reuse: {
+          type: 'string',
+          enum: ['role', 'task'],
+          description: 'What an idle member of this role is reused for: role (any task of this template, the default) or task (one task, then a new member per task). Omit to keep the stored value when updating.',
+        },
       },
-    },
-    output: TEXT_OUTPUT,
-    execute: async (args) => {
-      try {
-        // Upsert-by-name: resolve through the service's own read (one
-        // operation, two callers — no duplicated lookup logic) and reuse
-        // the matched record's id; no match creates fresh.
-        const existing = (await service.listTemplates()).find((rec) => rec.name === args.name)
-        const saved = await service.saveTemplate({
-          ...(existing === undefined ? {} : { id: existing.id }),
-          name: args.name,
-          description: args.description,
-          prompt: args.prompt,
-          // Omitted keys stay absent (service patch semantics); null clears.
-          ...(args.cheap_model === undefined ? {} : { cheapModel: toModelRef(args.cheap_model) }),
-          ...(args.standard_model === undefined ? {} : { standardModel: toModelRef(args.standard_model) }),
-          ...(args.high_tier_model === undefined ? {} : { highTierModel: toModelRef(args.high_tier_model) }),
-          ...(args.reuse === undefined ? {} : { reuse: args.reuse }),
-        })
-        return bounded({ id: saved.id, name: saved.name, updatedAt: saved.updatedAt })
-      } catch (error) { return failure(error) }
-    },
-  }))
+      output: TEXT_OUTPUT,
+      execute: async (args) => {
+        try {
+          // Upsert-by-name: resolve through the service's own read (one
+          // operation, two callers — no duplicated lookup logic) and reuse
+          // the matched record's id; no match creates fresh.
+          const existing = (await service.listTemplates()).find((rec) => rec.name === args.name)
+          const saved = await service.saveTemplate({
+            ...(existing === undefined ? {} : { id: existing.id }),
+            name: args.name,
+            description: args.description,
+            prompt: args.prompt,
+            // Omitted keys stay absent (service patch semantics); null clears.
+            ...(args.cheap_model === undefined ? {} : { cheapModel: toModelRef(args.cheap_model) }),
+            ...(args.standard_model === undefined ? {} : { standardModel: toModelRef(args.standard_model) }),
+            ...(args.high_tier_model === undefined ? {} : { highTierModel: toModelRef(args.high_tier_model) }),
+            ...(args.reuse === undefined ? {} : { reuse: args.reuse }),
+          })
+          return bounded({ id: saved.id, name: saved.name, updatedAt: saved.updatedAt })
+        } catch (error) { return failure(error) }
+      },
+    }))
 
-  // ---- list (prompt omitted) ------------------------------------------------
-  register(defineTool({
-    name: 'roster_template_list',
-    description: "List the roster's role templates as { id, name, description, cheapModel, standardModel, highTierModel, reuse, updatedAt } — prompt is deliberately omitted to keep context light. Read-only.",
-    parameters: {},
-    output: TEXT_OUTPUT,
-    isConcurrencySafe: () => true,
-    execute: async () => {
-      try {
-        const records = await service.listTemplates()
-        return bounded(records.map((rec) => ({
-          id: rec.id,
-          name: rec.name,
-          description: rec.description,
-          cheapModel: rec.cheapModel,
-          standardModel: rec.standardModel,
-          highTierModel: rec.highTierModel,
-          reuse: rec.reuse,
-          updatedAt: rec.updatedAt,
-        })))
-      } catch (error) { return failure(error) }
-    },
-  }))
+    // ---- list (prompt omitted) --------------------------------------------
+    register(defineTool({
+      name: 'roster_template_list',
+      description: "List the roster's role templates as { id, name, description, cheapModel, standardModel, highTierModel, reuse, updatedAt } — prompt is deliberately omitted to keep context light. Read-only.",
+      parameters: {},
+      output: TEXT_OUTPUT,
+      isConcurrencySafe: () => true,
+      execute: async () => {
+        try {
+          const records = await service.listTemplates()
+          return bounded(records.map((rec) => ({
+            id: rec.id,
+            name: rec.name,
+            description: rec.description,
+            cheapModel: rec.cheapModel,
+            standardModel: rec.standardModel,
+            highTierModel: rec.highTierModel,
+            reuse: rec.reuse,
+            updatedAt: rec.updatedAt,
+          })))
+        } catch (error) { return failure(error) }
+      },
+    }))
+  }
 
+  // ---- the dispatch policy (prompt section) --------------------------------
+  // Registered AFTER the tools. A throwing section() (the real one throws a
+  // TypeError on an invalid definition — dsh system-prompt src/index.ts:546-551)
+  // must not leave the tools half-registered behind a failed mount: this
+  // function owns them until it returns, so it disposes them before
+  // rethrowing the host's error unchanged. `onToolsRegistered` lets the
+  // caller tell this stage apart from a tool failure (both throw from inside
+  // this call, before any disposer exists) so its status record can name
+  // policy-failed rather than tools-failed.
+  // Skipped when no policy was requested (no thunk) or for a blank policy
+  // (the documented "no section" setting).
+  if (getPolicy !== undefined && policyText(getPolicy)() !== '') {
+    deps?.onToolsRegistered?.()
+    try {
+      offs.push(scope.systemPrompt.section({
+        name: policySectionName,
+        order: 2365, // after gitlab tool:gitlab (2360), before TOOL_GOAL (2400)
+        text: policyText(getPolicy),
+      }))
+    } catch (error) {
+      for (const off of offs) {
+        try { off() } catch { /* disposer of an already-torn-down fiber */ }
+      }
+      throw error
+    }
+  }
+
+  // Disposal order is the reverse of registration: tools, then the section.
   return () => {
     for (const off of offs) {
       try { off() } catch { /* disposer of an already-torn-down fiber */ }

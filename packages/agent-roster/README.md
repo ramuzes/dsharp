@@ -78,6 +78,18 @@ host half on one row (`agent-roster`); enabling the bundle starts it.
 | Field | Type | Default | Volatile | Meaning |
 | --- | --- | --- | --- | --- |
 | `exposeAgentTools` | boolean | `true` | no | Expose the `roster_template_save` / `roster_template_list` authoring tools to the model. `roster_spawn` is always registered (the "+" flow depends on it). Structural: edits take effect after plugin reload. |
+| `dispatchPolicy` | string | the built-in policy (below) | yes | The standing instructions that tell the lead which `roster_spawn` tier (cheap / standard / high) a task takes, delivered as a system-prompt section. Re-read at every prompt assembly, so an edit on the Plugins page applies to the lead's next step; an empty value registers no section. |
+
+The default `dispatchPolicy`:
+
+```
+Choosing a tier for roster_spawn (cheap / standard / high):
+- Mechanical work — an isolated change with a complete spec, one or two files, code already written in the plan text, a small single-file review — takes cheap.
+- Integration and judgment — multi-file coordination, debugging, pattern matching, implementing from a prose description, reviewing an integration-heavy diff — takes standard. Standard is also the floor for anything that needs several turns: a cheaper model's extra turns cost more than the saving.
+- Architecture, design and the final whole-branch review take high.
+- A stuck fix loop (rounds 4-5) moves one tier above the member that got stuck.
+- State the tier on every dispatch. The tier follows the task, never the role.
+```
 
 ## Boot observability
 
@@ -89,7 +101,8 @@ scope still has no storageDomain; storage-open-failed when the domain's
 open() rejects — the mount proceeds but store operations then fail loudly,
 and the record carries the error text) → service-registered → done →
 tools-pending → tools-registered |
-tools-failed`, or a `wire-failed` record carrying the error text. At
+tools-failed | policy-failed`, or a `wire-failed` record carrying the error
+text. At
 unload, a domain `close()` that rejects (or throws) writes
 `storage-close-failed` carrying the error text — the release is best effort,
 so the plugin never takes the host down over it.
@@ -100,9 +113,17 @@ so Settings showed none of the records already in
 `~/.dsh/storages/agent_roster.json`. `storage-pending` is that wait. A host
 that never provides `storageDomain` stays there.
 `tools-pending` is the state between the completed mount and the injected
-tools callback: the plugin registers `roster_spawn` only once both `tools` and
-`subagents` are available (on a host without a subagent runtime it stays
-there, which is honest — member creation is the plugin's core capability). The
+tools callback: the plugin registers `roster_spawn` only once `tools`,
+`subagents` and `systemPrompt` are available (on a host without a subagent
+runtime it stays there, which is honest — member creation is the plugin's core
+capability). The same callback registers the dispatch policy as a
+`systemPrompt` section (`tool:agent-roster-policy`, order 2365 — after the
+gitlab section, before the host's tool-goal sections); a tool registration
+failure writes `tools-failed`, a policy-section failure writes
+`policy-failed`, both with the error text and both rethrown, and a
+`policy-failed` mount has already unregistered its tools so nothing
+half-registered survives.
+The
 `/roster` command registers on its own callback (`commands`, `subagents`);
 whichever callback lands last writes one terminal record naming both mounts
 (`command-registered` when only the command has mounted, `command-failed` on

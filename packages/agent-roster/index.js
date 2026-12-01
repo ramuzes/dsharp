@@ -1,13 +1,14 @@
 /**
  * dsh-agent-roster — Host half: Config schema and staged boot observability,
  * the storageDomain-backed template store, the `agentRoster` template-CRUD
- * remote mounted on top of it, and the agent tools — `roster_spawn` (the
+ * remote mounted on top of it, the agent tools — `roster_spawn` (the
  * always-on creation path, ADR-0011) plus roster_template_save /
- * roster_template_list behind the (non-volatile) exposeAgentTools toggle.
- * Config
- * arrives as reactive wrappers and is read exclusively through
- * readBoolean (AGENTS.md, "Config values arrive wrapped"), and every mount
- * stage lands in the status file so a dead mount names its stage.
+ * roster_template_list behind the (non-volatile) exposeAgentTools toggle —
+ * and the dispatch policy, a system-prompt section whose text is the volatile
+ * `dispatchPolicy` Config field. Config arrives as reactive wrappers and is
+ * read exclusively through readBoolean/readString (AGENTS.md, "Config values
+ * arrive wrapped"), and every mount stage lands in the status file so a dead
+ * mount names its stage.
  *
  * Structure follows the repo's apply() precedents (engram/airboard index.js):
  * stage 1 lands synchronously before any service is available; the wiring
@@ -25,6 +26,7 @@ import { createMemberRegistry } from './lib/members.js'
 import { registerRosterCommand } from './lib/roster-command.js'
 import { AgentRosterService } from './lib/roster-service.js'
 import { registerRosterTools } from './lib/agent-tools.js'
+import { DEFAULT_DISPATCH_POLICY } from './lib/policy.js'
 
 /** @type {any} */
 let serviceFactory = undefined
@@ -42,11 +44,15 @@ export function setServiceFactoryForTests(factory) { serviceFactory = factory }
  * Row configuration. `exposeAgentTools` is deliberately NON-volatile: it
  * changes mount-time structure (which agent tools register), so edits take
  * effect after a plugin reload rather than live — the same ruling as engram's
- * daemonMode. No secrets and no deployment values live here.
+ * daemonMode. `dispatchPolicy` IS volatile: it is only prompt text, re-read
+ * at every prompt assembly (lib/policy.js). No secrets and no deployment
+ * values live here.
  */
 export const Config = Schema.object({
   exposeAgentTools: Schema.boolean().default(true)
     .description('Expose the roster_template_save / roster_template_list authoring tools to the model (roster_spawn is always on)'),
+  dispatchPolicy: Schema.string().default(DEFAULT_DISPATCH_POLICY)
+    .description('Standing instructions telling the lead which roster_spawn tier (cheap / standard / high) a task takes; an empty value registers no policy section'),
 })
 
 /**
@@ -55,19 +61,20 @@ export const Config = Schema.object({
  * still has no storageDomain; storage-open-failed when open() rejects) →
  * service-registered → done → tools-pending → tools-registered (from the
  * tools inject callback; its detail records whether the authoring pair was
- * included), or tools-failed with the error text (a contained registration
- * failure, rethrown). The store opens inside inject(['storageDomain']) so a
- * late service is waited for, not missed by a one-shot get(). A host that
- * never provides an injected service stops at storage-pending or
- * tools-pending. wire-failed carries the error text and is rethrown so a
- * dead mount stays loud rather than silently degrading
- * (packages/gitlab/index.js noteStage pattern; AGENTS.md containment rule).
- * The tools stage lands AFTER `done` on purpose: the file keeps only the
- * latest record, so a finished mount must still name its tools state.
+ * included), or tools-failed / policy-failed with the error text (a contained
+ * tool / dispatch-policy-section registration failure, rethrown). The store
+ * opens inside inject(['storageDomain']) so a late service is waited for, not
+ * missed by a one-shot get(). A host that never provides an injected service
+ * stops at storage-pending or tools-pending. wire-failed carries the error
+ * text and is rethrown so a dead mount stays loud rather than silently
+ * degrading (packages/gitlab/index.js noteStage pattern; AGENTS.md
+ * containment rule). The tools stage lands AFTER `done` on purpose: the file
+ * keeps only the latest record, so a finished mount must still name its tools
+ * state.
  *
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
- * @param {{ exposeAgentTools?: unknown }} config - validated row config
- *   (fields may arrive as schemastery reactive wrappers).
+ * @param {{ exposeAgentTools?: unknown, dispatchPolicy?: unknown }} config -
+ *   validated row config (fields may arrive as schemastery reactive wrappers).
  */
 export function apply(ctx, config) {
   const status = openStatus(ctx)
@@ -114,36 +121,54 @@ export function apply(ctx, config) {
       // overwrites it with tools-registered / tools-failed.
       status.write('tools-pending')
 
-      // ---- model-facing tools ---------------------------------------------
+      // ---- model-facing tools + the dispatch policy -------------------------
       // `roster_spawn` is registered regardless of the toggle: the lead
       // creates members with it from the conversation (ADR-0011; the dialog
       // itself creates members through the `/roster` command, ADR-0012), so
       // gating it would take that path away. Only the authoring pair follows the
       // `exposeAgentTools` toggle, which is structural (non-volatile Config):
-      // edits apply after a plugin reload, not live. 'tools' is injected on
-      // purpose — accessing
-      // it on a scope that did not inject it throws in cordis ("cannot get
-      // property ... without inject") — the airboard/engram registration
-      // pattern (packages/airboard/index.js:245, packages/engram/index.js:122).
-      // Cordis runs the callback once the tools service is available and
-      // runs the returned disposer at that inject fiber's disposal, so the
-      // tools unregister with the plugin even though they outlive this
-      // effect body.
+      // edits apply after a plugin reload, not live. The dispatch policy — the
+      // text behind roster_spawn's "the dispatch policy in your instructions"
+      // — is a system-prompt section (lib/policy.js) registered on this same
+      // callback, because the host provides `systemPrompt` wherever it
+      // provides `tools` (both are hard injects here). All three names are
+      // injected on purpose — accessing one on a scope that did not inject it
+      // throws in cordis ("cannot get property ... without inject") — the
+      // airboard/engram registration pattern (packages/airboard/index.js:245,
+      // packages/engram/index.js:122). Cordis runs the callback once the
+      // services are available and runs the returned disposer at that inject
+      // fiber's disposal, so the tools and the section unregister with the
+      // plugin even though they outlive this effect body.
       {
-        ctx.inject(['tools', 'subagents'], (toolScope) => {
+        ctx.inject(['tools', 'subagents', 'systemPrompt'], (toolScope) => {
+          // The policy is read through a THUNK, never captured: the section's
+          // text provider calls it at every prompt assembly, so a volatile
+          // edit on the Plugins page reaches the lead's next step with no
+          // remount (gitlab getBaseUrl precedent, packages/gitlab/lib/agent-tools.js:89-91).
+          const getPolicy = () => config.dispatchPolicy
           // Containment on this entry point (AGENTS.md): a registration
-          // failure (duplicate tool name, invalid definition) names its
-          // stage with the error text, then rethrows — the status file is
-          // the live-mount diagnosability contract, so the last record must
-          // never sit at `done` over a dead registration (engram
-          // index.js:257-259 / airboard index.js:262-265 pattern).
+          // failure names its stage with the error text, then rethrows — the
+          // status file is the live-mount diagnosability contract, so the
+          // last record must never sit at `done` over a dead registration
+          // (engram index.js:257-259 / airboard index.js:262-265 pattern).
+          // Two stages: the tools register first, so a throw from that half is
+          // tools-failed; the policy section registers after them
+          // (lib/agent-tools.js), so a throw once the tools are up is
+          // policy-failed. registerRosterTools tells the two apart through the
+          // hook (it throws before returning a disposer in either case) and
+          // has already disposed the tools it registered by the time a
+          // section error reaches here — no half-registered mount survives.
+          let toolsUp = false
           try {
-            const offTools = registerRosterTools(toolScope, roster, { store, subagents: toolScope.subagents, registry }, { authoring: exposeAgentTools })
+            const offTools = registerRosterTools(toolScope, roster, {
+              store, subagents: toolScope.subagents, registry, getPolicy,
+              onToolsRegistered: () => { toolsUp = true },
+            }, { authoring: exposeAgentTools })
             mounted.tools = true
             status.write('tools-registered', { authoring: exposeAgentTools, command: mounted.command })
             return () => { offTools() }
           } catch (error) {
-            status.write('tools-failed', String(error))
+            status.write(toolsUp ? 'policy-failed' : 'tools-failed', String(error))
             throw error
           }
         })
