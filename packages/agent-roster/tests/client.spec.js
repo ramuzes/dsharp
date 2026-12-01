@@ -1244,6 +1244,79 @@ test('a second confirm while the first is in flight stages nothing more', async 
 
 // ---------------------------------------------------------------------------
 // Tiers and reuse: the editor fields, the row chip, the high-tier use log
+
+test('the use block shows the route that ran and marks a record that fell back to the standard route', async () => {
+  const standard = { provider: 'acme', model: 'cheap', reasoningEffort: 'low' }
+  const high = { provider: 'acme', model: 'strong' }
+  const templates = [
+    { ...TEMPLATES[1], standardModel: standard, highTierModel: null },
+    { ...TEMPLATES[0], standardModel: standard, highTierModel: high },
+  ]
+  const log = [
+    // Fell back: the template has no high tier and the standard route ran.
+    { id: 'use-fallback', at: '2026-11-26T09:30:00.000Z', sessionId: 'sess-1', templateId: 'tpl-reviewer', templateName: 'Reviewer', memberName: 'reviewer-diff', reason: 'no high tier stored', appliedModel: { provider: 'acme', model: 'cheap', reasoningEffort: 'deep' } },
+    // A real escalation: the applied route IS the template's high tier.
+    { id: 'use-escalated', at: '2026-11-26T09:00:00.000Z', sessionId: 'sess-2', templateId: 'tpl-researcher', templateName: 'Researcher', memberName: 'researcher-sources', reason: 'deep read', appliedModel: { provider: 'acme', model: 'strong', reasoningEffort: 'high' } },
+    // A template whose standard tier inherits: the route alone proves nothing.
+    { id: 'use-inherit-standard', at: '2026-11-26T08:00:00.000Z', sessionId: 'sess-3', templateId: 'tpl-plain', templateName: 'Plain', memberName: 'plain-1', reason: 'asked', appliedModel: { provider: 'acme', model: 'cheap' } },
+    // The template is gone: the route shows, no mark.
+    { id: 'use-deleted', at: '2026-11-26T07:00:00.000Z', sessionId: 'sess-4', templateId: 'tpl-gone', templateName: 'Gone', memberName: 'gone-1', reason: 'anything', appliedModel: { provider: 'acme', model: 'cheap' } },
+    // The child inherited the session route.
+    { id: 'use-inherit', at: '2026-11-26T06:00:00.000Z', sessionId: 'sess-5', templateId: 'tpl-reviewer', templateName: 'Reviewer', memberName: 'reviewer-2', reason: 'no high tier stored', appliedModel: null },
+    // A record written before the applied route was stored.
+    { id: 'use-legacy', at: '2026-11-26T05:00:00.000Z', sessionId: 'sess-6', templateId: 'tpl-reviewer', templateName: 'Reviewer', memberName: 'reviewer-3', reason: 'old record' },
+  ]
+  const view = await mountSection({
+    roster: healthyRoster({
+      listTemplates: async () => ({ ok: true, value: [...templates, { ...TEMPLATES[0], id: 'tpl-plain', name: 'Plain', standardModel: null, highTierModel: null }] }),
+      listHighTierUse: async () => ({ ok: true, value: log }),
+    }),
+  })
+  const row = (id) => find(view.vdom, (node) => node.props?.['data-agent-roster-use-row'] === id)
+  const applied = (id) => find(row(id), (node) => node.props?.['data-agent-roster-use-applied'] !== undefined)
+  const fallback = (id) => find(row(id), (node) => node.props?.['data-agent-roster-use-fallback'] !== undefined)
+  const appliedText = (id) => contentTexts(applied(id)).join('|')
+
+  assert.equal(applied('use-fallback').props['data-agent-roster-use-applied'], 'acme / cheap')
+  assert.equal(appliedText('use-fallback'), 't:card.use.applied(model=t:card.use.route(provider=acme,model=cheap))')
+  assert.ok(fallback('use-fallback'), 'the standard route under a high-tier request is marked')
+  assert.equal(contentTexts(fallback('use-fallback')).join('|'), 't:card.use.fallback')
+  // The mark follows the applied route, which follows the reason.
+  const order = ['data-agent-roster-use-reason', 'data-agent-roster-use-applied', 'data-agent-roster-use-fallback']
+    .map((marker) => row('use-fallback').children.flat(Infinity).findIndex((child) => child?.props?.[marker] !== undefined))
+  assert.deepEqual(order.map((position) => position !== -1), [true, true, true])
+  assert.ok(order[1] > order[0] && order[2] > order[1], 'reason, then the applied route, then the mark')
+
+  assert.equal(appliedText('use-escalated'), 't:card.use.applied(model=t:card.use.route(provider=acme,model=strong))')
+  assert.equal(fallback('use-escalated'), undefined, 'the high tier running is not a fallback')
+
+  assert.equal(appliedText('use-inherit-standard'), 't:card.use.applied(model=t:card.use.route(provider=acme,model=cheap))')
+  assert.equal(fallback('use-inherit-standard'), undefined, 'an inherit-only standard route cannot be fallen back to')
+
+  assert.equal(appliedText('use-deleted'), 't:card.use.applied(model=t:card.use.route(provider=acme,model=cheap))')
+  assert.equal(fallback('use-deleted'), undefined, 'a deleted template proves nothing')
+
+  for (const id of ['use-inherit', 'use-legacy']) {
+    assert.equal(appliedText(id), 't:card.use.applied.inherit', `${id}: no stored route reads as the session route`)
+    assert.equal(fallback(id), undefined, `${id}: inherit is never marked`)
+  }
+  assert.equal(findAll(view.vdom, (node) => node.props?.['data-agent-roster-use-fallback'] !== undefined).length, 1, 'exactly one mark')
+})
+
+test('the use block still renders its empty and failed states without a template list', async () => {
+  // The block is a child of the page; the manager's own failures must not
+  // change the use block's states.
+  const view = await mountSection({
+    roster: healthyRoster({
+      listTemplates: async () => ({ ok: false, error: { code: 'roster/storage-degraded', message: 'closed' } }),
+      listHighTierUse: async () => ({ ok: true, value: [{ ...USE_LOG[0], appliedModel: { provider: 'acme', model: 'cheap' } }] }),
+    }),
+  })
+  const applied = find(view.vdom, (node) => node.props?.['data-agent-roster-use-applied'] !== undefined)
+  assert.ok(applied, 'the route still renders when the template list failed to load')
+  assert.equal(find(view.vdom, (node) => node.props?.['data-agent-roster-use-fallback'] !== undefined), undefined)
+})
+
 // ---------------------------------------------------------------------------
 
 /** Two newest-first high-tier use records with invented ids. */
@@ -1338,7 +1411,7 @@ test('the high-tier use block lists records with their reason, or the empty note
   assert.ok(block, 'the use block renders')
   const settings = find(view.vdom, (node) => node.props?.['data-agent-roster-settings'] !== undefined)
   const positions = ['data-agent-roster-card', 'data-agent-roster-use'].map((marker) =>
-    settings.children.findIndex((child) => child.props?.[marker] !== undefined))
+    settings.children.flat(Infinity).findIndex((child) => child?.props?.[marker] !== undefined))
   assert.deepEqual(positions.map((position) => position !== -1), [true, true])
   assert.ok(positions[1] > positions[0], 'the use block renders after the manager')
   assert.ok(texts(block).includes('t:card.use.title'))
@@ -1391,6 +1464,10 @@ test('the tier labels, the default-entry labels, and the reuse labels read as re
     assert.equal(dict['card.reuse.role'], role)
     assert.equal(dict['card.reuse.task'], task)
     assert.equal(dict['card.use.title'], title)
+    assert.equal(dict['card.use.route'], '{provider} / {model}')
+    assert.equal(dict['card.use.applied'], dict === zh ? '运行于 {model}' : 'Ran on {model}')
+    assert.equal(dict['card.use.applied.inherit'], dict === zh ? '运行于会话模型' : 'Ran on the session model')
+    assert.equal(dict['card.use.fallback'], dict === zh ? '回落到标准模型' : 'fell back to the standard model')
     assert.equal(dict['card.reuse.hint.role'], dict === zh ? '按角色复用时，该角色的空闲成员接手下一个任务，忙碌时才新建成员' : 'With by-role reuse, the role\'s idle member takes the next task; a new member is created only when it is busy')
     assert.equal(dict['card.reuse.hint.task'], dict === zh ? '按任务复用时，每个任务都会新建一个成员' : 'With by-task reuse, every task gets a new member')
     assert.equal(dict['card.row.edit'], dict === zh ? '编辑 {name}' : 'Edit {name}')

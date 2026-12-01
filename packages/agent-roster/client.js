@@ -163,6 +163,10 @@ window.__ModuleLoader__.load({
       'card.use.empty': '还没有高阶调用记录',
       'card.use.row': '{template} → {member} · {time}',
       'card.use.reason': '原因：{reason}',
+      'card.use.route': '{provider} / {model}',
+      'card.use.applied': '运行于 {model}',
+      'card.use.applied.inherit': '运行于会话模型',
+      'card.use.fallback': '回落到标准模型',
       'card.use.failed': '读取使用记录失败',
       'settings.nav': '角色花名册',
     }
@@ -225,6 +229,10 @@ window.__ModuleLoader__.load({
       'card.use.empty': 'No high-tier dispatches yet',
       'card.use.row': '{template} → {member} · {time}',
       'card.use.reason': 'Reason: {reason}',
+      'card.use.route': '{provider} / {model}',
+      'card.use.applied': 'Ran on {model}',
+      'card.use.applied.inherit': 'Ran on the session model',
+      'card.use.fallback': 'fell back to the standard model',
       'card.use.failed': 'Could not read the use log',
       'settings.nav': 'Agent roster',
     }
@@ -1084,23 +1092,76 @@ window.__ModuleLoader__.load({
     function RosterSettingsSection(props) {
       const { t } = props
       return h('div', { className: 'agent-roster-settings', 'data-agent-roster-settings': '' },
-        h(RosterCardPage, { t }),
-        h(RosterUseBlock, { t }))
+        h(RosterCardPage, { t }))
     }
 
     /** The template's reuse policies (lib/store.js RoleTemplate `reuse`). */
     const REUSE_POLICIES = Object.freeze(['role', 'task'])
 
     /**
+     * The route a use record ran on, as plain text ("{provider} / {model}");
+     * empty when the child inherited the session route or the record
+     * predates the applied route.
+     * @param {any} record - the use record (`appliedModel`).
+     * @returns {string}
+     */
+    function appliedRoute(record) {
+      const applied = record?.appliedModel ?? null
+      if (applied === null || typeof applied !== 'object') return ''
+      return `${String(applied.provider ?? '')} / ${String(applied.model ?? '')}`
+    }
+
+    /**
+     * The applied-route line of a use record through the locale: the
+     * formatted route for a stored one, the inherit copy otherwise.
+     * @param {Function} t - the locale seat's `t`.
+     * @param {any} record - the use record (`appliedModel`).
+     * @returns {string}
+     */
+    function appliedRouteText(t, record) {
+      const applied = record?.appliedModel ?? null
+      if (applied === null || typeof applied !== 'object') return t('card.use.applied.inherit')
+      return t('card.use.applied', { model: t('card.use.route', { provider: String(applied.provider ?? ''), model: String(applied.model ?? '') }) })
+    }
+
+    /**
+     * Whether a high-tier use record ran on its template's standard route
+     * instead of a high tier. Compared on route identity only (provider and
+     * model; the reasoning effort is not part of the route). An inherited
+     * standard route (null) or a template missing from the list proves
+     * nothing, and the template's own high tier running is a real
+     * escalation, not a fallback.
+     * @param {any} record - the use record (`templateId`, `appliedModel`).
+     * @param {any[]} templates - the loaded template list.
+     * @returns {boolean}
+     */
+    function useRecordFellBack(record, templates) {
+      const applied = record?.appliedModel ?? null
+      if (applied === null || typeof applied !== 'object') return false
+      const template = templates.find((tpl) => tpl?.id === record?.templateId)
+      const standard = template?.standardModel ?? null
+      const high = template?.highTierModel ?? null
+      if (standard === null) return false
+      const sameRoute = (ref) => ref !== null && typeof ref === 'object'
+        && ref.provider === applied.provider && ref.model === applied.model
+      return sameRoute(standard) && !sameRoute(high)
+    }
+
+    /**
      * The high-tier use log under the manager: the newest-first dispatch
      * records the Host half's listHighTierUse serves, each with the reason
      * the high tier was granted. A Host half without the method (older
      * version) renders nothing here; a failed read renders its contained
-     * error line and never the empty note.
-     * @param {any} props - the locale seat's `t`.
+     * error line and never the empty note. Each record names the route that
+     * ran (`appliedModel`; null = the child inherited the session route)
+     * and, by `useRecordFellBack`, a record that ran on the template's
+     * standard route is marked as a fallback.
+     * @param {any} props - the locale seat's `t` and the loaded template
+     *   `templates` (empty while the manager's list is not ready).
      */
     function RosterUseBlock(props) {
-      const { t } = props
+      const { t, templates } = props
+      const templateList = Array.isArray(templates) ? templates : []
       const [log, setLog] = React.useState({ phase: 'loading' })
       React.useEffect(() => {
         const ns = rosterNs()
@@ -1140,7 +1201,12 @@ window.__ModuleLoader__.load({
           h('span', { className: 'agent-roster-use-line' },
             t('card.use.row', { template: String(record?.templateName ?? ''), member: String(record?.memberName ?? ''), time: String(record?.at ?? '') })),
           h('span', { className: 'agent-roster-use-reason', 'data-agent-roster-use-reason': '' },
-            t('card.use.reason', { reason: String(record?.reason ?? '') })))))
+            t('card.use.reason', { reason: String(record?.reason ?? '') })),
+          h('span', { className: 'agent-roster-use-applied', 'data-agent-roster-use-applied': appliedRoute(record) },
+            appliedRouteText(t, record)),
+          useRecordFellBack(record, templateList)
+            ? h('span', { className: 'agent-roster-use-fallback', 'data-agent-roster-use-fallback': '' }, t('card.use.fallback'))
+            : null)))
           : null)
     }
 
@@ -1149,7 +1215,8 @@ window.__ModuleLoader__.load({
      * wrapper stays hook-order-stable): the template list with per-row
      * edit/delete and the add button, or one open editor form. Every write
      * goes through the service; failures render bilingual reasons and the
-     * list re-reads after each successful write.
+     * list re-reads after each successful write. Renders the manager card
+     * followed by the high-tier use log, which needs the loaded list.
      * @param {any} props - the locale seat's `t` and the (usually absent)
      *   `sessionId` seat prop.
      */
@@ -1255,7 +1322,7 @@ window.__ModuleLoader__.load({
               onClick: () => { setConfirming({ id: tpl?.id, name: String(tpl?.name ?? '') }) },
             }))))
 
-      return h('div', { className: 'agent-roster-card', 'data-agent-roster-card': '' },
+      return [h('div', { className: 'agent-roster-card', 'data-agent-roster-card': '' },
         deleteError === null ? null : h('div', {
           className: 'agent-roster-banner agent-roster-banner-error',
           'data-agent-roster-card-error': '',
@@ -1326,7 +1393,10 @@ window.__ModuleLoader__.load({
                 onClick: () => { if (confirming !== null) void removeTemplate(confirming.id) },
               }, t('card.delete.confirm')),
             ],
-          })))
+          }))),
+        // The high-tier use log sits under the manager and reads the same
+        // loaded template list to tell a fallback from a real escalation.
+        h(RosterUseBlock, { t, templates: list })]
     }
 
     /**
@@ -1647,6 +1717,9 @@ window.__ModuleLoader__.load({
 .agent-roster-use-row:first-child { border-top: none; }
 .agent-roster-use-line { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
 .agent-roster-use-reason { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+.agent-roster-use-applied { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+/* The fallback mark: a small muted chip on the applied-route line. */
+.agent-roster-use-fallback { display: inline-block; margin-left: 6px; padding: 0 6px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-3); border-radius: var(--dsw-radius-sm); }
 /* ModelMenu — copied from ui-model-selection ModelSelect.module.css and
  * ui-primitives MenuGroup.module.css, renamed under this prefix. CSS anchor
  * positioning: the trigger names an anchor through an inline custom

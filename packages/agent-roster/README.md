@@ -49,7 +49,8 @@ requests as `high` is recorded — also on the fallback route — with time,
 session, template, member, reason and the route actually applied
 (`appliedModel`); Settings lists the newest ten records under the template
 manager and an eleventh record drops the oldest — the log is a
-recent-history view, not an audit trail. A failed record write is reported
+recent-history view, not an audit trail. Each record shows the route that
+ran, and one that ran on the standard route is marked as a fallback. A failed record write is reported
 as a warning on the tool result instead of a record.
 
 **Resident reuse.** A template's reuse policy is `role` (the default) or
