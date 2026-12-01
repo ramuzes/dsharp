@@ -44,13 +44,26 @@ function Modal(props) {
     onClick: props?.onClose,
     onClose: props?.onClose,
     closeLabel: props?.closeLabel,
-  }, props?.children, props?.footer)
+    tone: props?.tone,
+  }, props?.description, props?.children, props?.footer)
 }
 
 /** Stand-ins for the shared icons (icons/index.tsx): no visual output. */
 function IconPlusOutlineRegular(props) { return null }
 function IconChevronDownOutlineRegular() { return null }
 function IconCheckOutlineRegular() { return null }
+function IconEditOutlineRegular() { return null }
+function IconTrashOutlineRegular() { return null }
+
+/**
+ * Stand-in for the shared Button primitive (ui-primitives src/Button.tsx:13-31):
+ * a native button typed `button` whose variant/size are data for assertions,
+ * the leading icon rendered, and every other prop (aria-label, disabled,
+ * data-*) forwarded to the element as `...rest` does.
+ */
+function Button({ variant, size, icon, className, children, ...rest } = {}) {
+  return ReactReal.createElement('button', { type: 'button', 'data-fake-variant': variant, 'data-fake-size': size, className, ...rest }, icon, children)
+}
 
 /** Menu primitives (real exports: ui-primitives index.ts:38-40) as host
  * divs; the group keeps its label as data for assertions. */
@@ -85,7 +98,7 @@ function SegmentedControl(props) {
 
 /** The primitives module the factory's require hands out: the real export names we consume. */
 function primitives() {
-  return { Modal, IconPlusOutlineRegular, MenuSurface, MenuGroup, IconChevronDownOutlineRegular, IconCheckOutlineRegular, SegmentedControl }
+  return { Modal, Button, IconPlusOutlineRegular, MenuSurface, MenuGroup, IconChevronDownOutlineRegular, IconCheckOutlineRegular, IconEditOutlineRegular, IconTrashOutlineRegular, SegmentedControl }
 }
 
 /**
@@ -135,6 +148,17 @@ function texts(node, out = []) {
     }
   }
   texts(node.children, out)
+  return out
+}
+
+/** String children under a node, children only (no props): the rendered text. */
+function contentTexts(node, out = []) {
+  if (node === null || node === undefined) return out
+  if (typeof node === 'string') { out.push(node); return out }
+  if (typeof node === 'number') { out.push(String(node)); return out }
+  if (Array.isArray(node)) { for (const child of node) contentTexts(child, out); return out }
+  if (typeof node !== 'object') return out
+  contentTexts(node.children, out)
   return out
 }
 
@@ -817,14 +841,51 @@ test('the roster manager registers a bot icon on settings.section.icon under the
   assert.equal(find(large, (node) => node.props?.['data-agent-roster-section-icon'] !== undefined).props.width, 20)
 })
 
-test('the card lists records with the model chip and the updated time', async () => {
+test('the card lists roles: name, description and updated time, no model chip', async () => {
   const view = await mountSection()
-  const ids = findAll(view.vdom, (node) => typeof node.props?.['data-agent-roster-row'] === 'string')
-  assert.deepEqual(ids.map((node) => node.props['data-agent-roster-row']), ['tpl-researcher', 'tpl-reviewer'])
-  const chips = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-model'] !== undefined)
-  assert.equal(chips.length, 2)
-  assert.ok(texts(chips[0]).includes('t:card.model.inherit'))
-  assert.ok(texts(view.vdom).some((line) => line.startsWith('t:card.updatedAt(time=')))
+  const rows = findAll(view.vdom, (node) => typeof node.props?.['data-agent-roster-row'] === 'string')
+  assert.deepEqual(rows.map((node) => node.props['data-agent-roster-row']), ['tpl-researcher', 'tpl-reviewer'])
+  const slot = (row, marker) => contentTexts(find(row, (node) => node.props?.[marker] !== undefined))
+  assert.deepEqual(rows.map((row) => slot(row, 'data-agent-roster-row-name')), [['Researcher'], ['Reviewer']])
+  assert.deepEqual(rows.map((row) => slot(row, 'data-agent-roster-row-desc')), [['Finds and reads sources'], ['Reviews code diffs']])
+  assert.deepEqual(rows.map((row) => slot(row, 'data-agent-roster-row-updated')),
+    [['t:card.updatedAt(time=2026-11-20T08:00:00.000Z)'], ['t:card.updatedAt(time=2026-11-21T08:00:00.000Z)']], 'each row names its own updated time')
+  assert.equal(findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-model'] !== undefined).length, 0, 'no model chip on a role row')
+  assert.equal(contentTexts(view.vdom).some((line) => line.startsWith('t:card.model')), false, 'no model text at all in the list')
+  assert.ok(find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined), 'the add button stays')
+})
+
+test('a row without a description renders no description slot', async () => {
+  const view = await mountSection({ roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], description: '' }] }) }) })
+  assert.equal(find(view.vdom, (node) => node.props?.['data-agent-roster-row-desc'] !== undefined), undefined)
+  assert.ok(find(view.vdom, (node) => node.props?.['data-agent-roster-row-name'] !== undefined), 'the name still renders')
+})
+
+test('each row has icon-only edit and delete buttons named after the role', async () => {
+  const view = await mountSection()
+  const edits = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined)
+  const deletes = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)
+  assert.deepEqual(edits.map((node) => node.props['data-agent-roster-row-edit']), ['tpl-researcher', 'tpl-reviewer'])
+  assert.deepEqual(deletes.map((node) => node.props['data-agent-roster-row-delete']), ['tpl-researcher', 'tpl-reviewer'])
+  assert.deepEqual(edits.map((node) => node.props['aria-label']), ['t:card.row.edit(name=Researcher)', 't:card.row.edit(name=Reviewer)'])
+  assert.deepEqual(deletes.map((node) => node.props['aria-label']), ['t:card.row.delete(name=Researcher)', 't:card.row.delete(name=Reviewer)'])
+  for (const button of [...edits, ...deletes]) {
+    assert.equal(button.type, 'button', 'a host Button renders a native button')
+    assert.equal(button.props['data-fake-variant'], 'ghost', 'ghost variant')
+    assert.equal(button.props['data-fake-size'], 'sm', 'small size')
+    assert.equal(button.props.type, 'button', 'the primitive types it')
+    assert.deepEqual(contentTexts(button), [], 'icon only: no text children')
+    // The icon stand-in renders null, so a text child would be the only child.
+    assert.equal(button.children === null || button.children === undefined || button.children.every((child) => child === null), true, 'no rendered child but the icon')
+  }
+  const actions = findAll(view.vdom, (node) => node.props?.className === 'agent-roster-card-row-actions')
+  assert.equal(actions.length, 2, 'each row keeps its actions container')
+  assert.deepEqual(actions[0].children.map((child) => child.props['data-agent-roster-row-edit'] ?? child.props['data-agent-roster-row-delete']),
+    ['tpl-researcher', 'tpl-researcher'], 'edit then delete inside the container')
+  // Every native button on the page carries an accessible name: text or aria-label.
+  for (const button of findAll(view.vdom, (node) => node.type === 'button')) {
+    assert.ok(button.props['aria-label'] !== undefined || contentTexts(button).length > 0, 'every button is named')
+  }
 })
 
 /** The tier rows of the open card form, in document order. */
@@ -977,15 +1038,138 @@ test('editing a template with a stored standard model and effort shows both, and
   assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
 })
 
-test('delete arms on the first click and calls deleteTemplate on the second', async () => {
+/**
+ * The delete dialog's wrapper — always mounted; the Modal's `open` flag
+ * carries the state, so "closed" reads as open === false.
+ */
+const deleteDialog = (view) => find(view.vdom, (node) => node.props?.['data-agent-roster-delete-dialog'] !== undefined)
+const dialogModal = (view) => find(deleteDialog(view), (node) => node.props?.['data-fake-modal'] !== undefined)
+const dialogOpen = (view) => deleteDialog(view) !== undefined && dialogModal(view)?.props['data-fake-modal'] === 'open'
+const dialogTexts = (view) => contentTexts(deleteDialog(view))
+const dialogButton = (view, marker) => find(deleteDialog(view), (node) => node.props?.[marker] !== undefined)
+const rowDelete = (view, index) => findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)[index]
+const rowEdit = (view, index) => findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined)[index]
+const rowIds = (view) => findAll(view.vdom, (node) => typeof node.props?.['data-agent-roster-row'] === 'string').map((node) => node.props['data-agent-roster-row'])
+
+test('delete opens one warning dialog naming the template; cancel closes it without deleting', async () => {
   const view = await mountSection()
-  const del = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)[1]
-  await view.interact(() => { del.props.onClick() })
-  assert.deepEqual(view.roster.deleted, [], 'first click only arms')
-  assert.ok(texts(view.vdom).some((line) => line.includes('t:card.delete.confirm')))
-  const armed = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)[1]
-  await view.interact(() => { armed.props.onClick() })
-  assert.deepEqual(view.roster.deleted, ['tpl-reviewer'])
+  assert.equal(dialogOpen(view), false, 'no dialog before a click')
+  await view.interact(() => { rowDelete(view, 1).props.onClick() })
+  assert.ok(dialogOpen(view), 'the dialog opens')
+  assert.equal(findAll(view.vdom, (node) => node.props?.['data-agent-roster-delete-dialog'] !== undefined).length, 1, 'one dialog')
+  const modal = dialogModal(view)
+  assert.equal(modal.props.title, 't:card.delete.title')
+  assert.ok(dialogTexts(view).includes('t:card.delete.body(name=Reviewer)'), 'the body names the clicked template')
+  assert.equal(modal.props.tone, 'warning', 'a warning dialog')
+  assert.equal(modal.props.closeLabel, 't:card.cancel')
+  const cancel = dialogButton(view, 'data-agent-roster-delete-cancel')
+  const confirm = dialogButton(view, 'data-agent-roster-delete-confirm')
+  assert.ok(cancel && confirm, 'both actions render')
+  assert.equal(cancel.props['data-fake-variant'], 'ghost', 'cancel is a ghost button')
+  assert.equal(cancel.props['data-modal-autofocus'], true, 'cancel takes the initial focus')
+  assert.deepEqual(contentTexts(cancel), ['t:card.cancel'])
+  assert.equal(confirm.props['data-fake-variant'], 'primary', 'delete is the primary button')
+  assert.equal(confirm.props['data-modal-autofocus'], undefined, 'the destructive button does not take focus')
+  assert.deepEqual(contentTexts(confirm), ['t:card.delete.confirm'])
+  await view.interact(() => { cancel.props.onClick() })
+  assert.equal(dialogOpen(view), false, 'cancel closes the dialog')
+  assert.deepEqual(view.roster.deleted, [], 'cancel deletes nothing')
+  assert.deepEqual(rowIds(view), ['tpl-researcher', 'tpl-reviewer'], 'the list is untouched')
+})
+
+test('Escape and mask close (onClose) just close the dialog', async () => {
+  const view = await mountSection()
+  await view.interact(() => { rowDelete(view, 0).props.onClick() })
+  await view.interact(() => { dialogModal(view).props.onClose() })
+  assert.equal(dialogOpen(view), false, 'onClose closes the dialog')
+  assert.deepEqual(view.roster.deleted, [])
+  assert.deepEqual(rowIds(view), ['tpl-researcher', 'tpl-reviewer'])
+})
+
+test('confirm calls deleteTemplate(id) once, closes the dialog and reloads the list without the row', async () => {
+  const deleted = []
+  const remaining = TEMPLATES.filter((tpl) => tpl.id !== 'tpl-reviewer')
+  let lists = 0
+  const view = await mountSection({ roster: healthyRoster({
+    listTemplates: async () => { lists += 1; return { ok: true, value: deleted.includes('tpl-reviewer') ? remaining : TEMPLATES } },
+    deleteTemplate: async (id) => { deleted.push(id); return { ok: true, value: { deleted: true } } },
+  }) })
+  const listsBefore = lists
+  await view.interact(() => { rowDelete(view, 1).props.onClick() })
+  await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick() })
+  assert.deepEqual(deleted, ['tpl-reviewer'], 'one delete call for the clicked row')
+  assert.equal(dialogOpen(view), false, 'the dialog closed')
+  assert.ok(lists > listsBefore, 'the list re-read after the delete')
+  assert.deepEqual(rowIds(view), ['tpl-researcher'], 'the row is gone')
+  assert.equal(find(view.vdom, (node) => node.props?.['data-agent-roster-error'] !== undefined), undefined, 'no error banner after a success')
+})
+
+test('the dialog always names the row clicked last: cancel A then delete B', async () => {
+  const view = await mountSection()
+  await view.interact(() => { rowDelete(view, 0).props.onClick() })
+  assert.ok(dialogTexts(view).includes('t:card.delete.body(name=Researcher)'))
+  await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-cancel').props.onClick() })
+  await view.interact(() => { rowDelete(view, 1).props.onClick() })
+  assert.ok(dialogTexts(view).includes('t:card.delete.body(name=Reviewer)'), 'the dialog names B')
+  assert.equal(dialogTexts(view).some((line) => line.includes('Researcher')), false, 'and not A')
+  await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick() })
+  assert.deepEqual(view.roster.deleted, ['tpl-reviewer'], 'the delete targets B')
+})
+
+test('after editing a template, the dialog still names the row that was clicked', async () => {
+  const view = await mountSection()
+  await view.interact(() => { rowEdit(view, 1).props.onClick() })
+  assert.ok(find(view.vdom, (node) => node.props?.['data-agent-roster-card-form'] !== undefined), 'the editor opened for Reviewer')
+  assert.equal(rowDelete(view, 0), undefined, 'the list is not on the page while the editor is open')
+  await view.interact(() => { find(view.vdom, (node) => node.props?.['data-agent-roster-card-cancel'] !== undefined).props.onClick() })
+  await view.interact(() => { rowDelete(view, 1).props.onClick() })
+  assert.ok(dialogTexts(view).includes('t:card.delete.body(name=Reviewer)'))
+  await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-cancel').props.onClick() })
+  // Editing from an open dialog is impossible (the modal covers the page),
+  // but a dialog left open across an editor round-trip must never surface:
+  // open the editor, come back, and the dialog is still closed.
+  await view.interact(() => { rowEdit(view, 0).props.onClick() })
+  await view.interact(() => { find(view.vdom, (node) => node.props?.['data-agent-roster-card-cancel'] !== undefined).props.onClick() })
+  assert.equal(dialogOpen(view), false, 'no stale dialog after the editor round-trip')
+})
+
+test('a failed delete shows the error banner and closes the dialog', async () => {
+  const view = await mountSection({ roster: healthyRoster({ deleteTemplate: async () => ({ ok: false, error: { code: 'roster/not-found', message: 'gone' } }) }) })
+  await view.interact(() => { rowDelete(view, 1).props.onClick() })
+  await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick() })
+  assert.equal(dialogOpen(view), false, 'the dialog closed')
+  const deleteError = find(view.vdom, (node) => node.props?.['data-agent-roster-error'] === 'roster/not-found')
+  assert.ok(deleteError, 'the delete failure banner renders')
+  assert.ok(deleteError.props.role === 'alert', 'the banner is the existing alert')
+  assert.ok(contentTexts(deleteError).some((line) => line.includes('gone')), 'the upstream message shows')
+  assert.deepEqual(rowIds(view), ['tpl-researcher', 'tpl-reviewer'], 'the row stays')
+  // Opening the dialog again starts clean.
+  await view.interact(() => { rowDelete(view, 0).props.onClick() })
+  assert.ok(dialogTexts(view).includes('t:card.delete.body(name=Researcher)'))
+})
+
+test('delete buttons are disabled while a delete is in flight, and a second delete is refused', async () => {
+  let release
+  const view = await mountSection({ roster: healthyRoster({ deleteTemplate: (id) => new Promise((resolve) => {
+    view.roster.deleted.push(id)
+    release = () => resolve({ ok: true, value: { deleted: true } })
+  }) }) })
+  await view.interact(() => { rowDelete(view, 1).props.onClick() })
+  let pending
+  // Two clicks on Confirm inside one render: the second must be refused.
+  view.harness.React.act(() => {
+    pending = dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick()
+    dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick()
+  })
+  await view.interact()
+  assert.deepEqual(view.roster.deleted, ['tpl-reviewer'], 'the double click issued one delete')
+  assert.equal(rowDelete(view, 0).props.disabled, true, 'other rows cannot start a delete')
+  assert.equal(rowDelete(view, 1).props.disabled, true)
+  await view.interact(() => { release() })
+  await pending
+  await view.interact()
+  assert.deepEqual(view.roster.deleted, ['tpl-reviewer'], 'only one delete was issued')
+  assert.equal(rowDelete(view, 0).props.disabled, false, 're-enabled afterwards')
 })
 
 test('card save and delete failures render bilingual error lines', async () => {
@@ -1004,10 +1188,8 @@ test('card save and delete failures render bilingual error lines', async () => {
   assert.ok(texts(saveError).some((line) => line.includes('name taken')))
   const cancel = find(view.vdom, (node) => node.props?.['data-agent-roster-card-cancel'] !== undefined)
   await view.interact(() => { cancel.props.onClick() })
-  const del = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)[0]
-  await view.interact(() => { del.props.onClick() })
-  const armed = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)[0]
-  await view.interact(() => { armed.props.onClick() })
+  await view.interact(() => { rowDelete(view, 0).props.onClick() })
+  await view.interact(() => { find(deleteDialog(view), (node) => node.props?.['data-agent-roster-delete-confirm'] !== undefined).props.onClick() })
   const deleteError = find(view.vdom, (node) => node.props?.['data-agent-roster-error'] === 'roster/not-found')
   assert.ok(deleteError, 'the delete failure line renders')
   assert.ok(texts(deleteError).some((line) => line.includes('gone')))
@@ -1138,17 +1320,16 @@ test('edit prefills the stored cheap and high tiers and reuse, and clearing them
   assert.equal(view.roster.saved[0].reuse, 'task')
 })
 
-test('a template row shows the base model and names the high tier when set', async () => {
+test('a template row stays a role row whatever tiers are stored', async () => {
   const view = await mountSection({
     roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [
       { ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'custom-1' }, highTierModel: { provider: 'acme', model: 'custom-2' } },
       { ...TEMPLATES[1], standardModel: null, highTierModel: null },
     ] }) }),
   })
-  const chips = findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-model'] !== undefined)
-  assert.ok(texts(chips[0]).includes('t:card.model.chip.high(model=t:card.model.chip(provider=acme,model=custom-1))'), 'a set high tier is named after the base')
-  assert.ok(texts(chips[1]).includes('t:card.model.inherit'))
-  assert.equal(texts(chips[1]).some((line) => line.includes('chip.high')), false, 'no arrow without a high tier')
+  const lines = contentTexts(view.vdom)
+  assert.equal(lines.some((line) => line.includes('custom-1') || line.includes('chip') || line.includes('inherit')), false, 'no tier model text in the list')
+  assert.equal(findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-model'] !== undefined).length, 0)
 })
 
 test('the high-tier use block lists records with their reason, or the empty note', async () => {
@@ -1212,6 +1393,15 @@ test('the tier labels, the default-entry labels, and the reuse labels read as re
     assert.equal(dict['card.use.title'], title)
     assert.equal(dict['card.reuse.hint.role'], dict === zh ? '按角色复用时，该角色的空闲成员接手下一个任务，忙碌时才新建成员' : 'With by-role reuse, the role\'s idle member takes the next task; a new member is created only when it is busy')
     assert.equal(dict['card.reuse.hint.task'], dict === zh ? '按任务复用时，每个任务都会新建一个成员' : 'With by-task reuse, every task gets a new member')
-    assert.equal(dict['card.model.chip.high'], '{model} → ' + (dict === zh ? '高阶' : 'high'))
+    assert.equal(dict['card.row.edit'], dict === zh ? '编辑 {name}' : 'Edit {name}')
+    assert.equal(dict['card.row.delete'], dict === zh ? '删除 {name}' : 'Delete {name}')
+    assert.equal(dict['card.delete.title'], dict === zh ? '删除角色模板？' : 'Delete role template?')
+    assert.equal(dict['card.delete.body'], dict === zh ? '“{name}”将被删除，无法恢复。' : '“{name}” will be deleted. This cannot be undone.')
+    assert.equal(dict['card.delete.confirm'], dict === zh ? '删除' : 'Delete')
+    assert.equal(dict['card.cancel'], dict === zh ? '取消' : 'Cancel')
+    // The two-click confirm's keys and the row chip's keys are gone.
+    for (const dead of ['card.delete', 'card.deleting', 'card.model.chip', 'card.model.chip.effort', 'card.model.chip.high']) {
+      assert.equal(dict[dead], undefined, `${dead} is removed`)
+    }
   }
 })

@@ -25,9 +25,15 @@
  *   (contract.ts:96-109 CommandContribution, contract.ts:77-82 ActionSpec);
  *   `session` is the ClientSessionContext `{ sessionId }`
  *   (packages/client/ui-input-trigger/src/types.ts:29-31).
+ * - `Button` from '@deepseek-ai/dsh-client-ui-primitives'
+ *   (packages/client/ui-primitives/src/index.ts:17): `variant`/`size`/`icon`
+ *   plus every other prop forwarded to the native button (Button.tsx:13-31) —
+ *   so `aria-label`, `disabled` and `data-*` reach the element.
+ * - `IconEditOutlineRegular` / `IconTrashOutlineRegular`
+ *   (packages/client/ui-primitives/src/icons/index.tsx:208, :256).
  * - `Modal` from '@deepseek-ai/dsh-client-ui-primitives'
  *   (packages/client/ui-primitives/src/index.ts:51): open/onClose/title/
- *   closeLabel/description/footer props, mask + Escape + aria-modal handled
+ *   closeLabel/description/footer/tone props, mask + Escape + aria-modal handled
  *   by the primitive (Modal.tsx ModalBaseProps) — kept intact; this task
  *   only gates the `onClose` it hands over (while the member request is in flight).
  * - `conversation.input.overlay` list slot, scope session
@@ -85,8 +91,9 @@ window.__ModuleLoader__.load({
     const { createPortal } = require('react-dom')
     const { z } = require('zod')
     const {
-      Modal, IconPlusOutlineRegular, MenuSurface, MenuGroup,
-      IconChevronDownOutlineRegular, IconCheckOutlineRegular, SegmentedControl,
+      Modal, Button, IconPlusOutlineRegular, MenuSurface, MenuGroup,
+      IconChevronDownOutlineRegular, IconCheckOutlineRegular,
+      IconEditOutlineRegular, IconTrashOutlineRegular, SegmentedControl,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -130,9 +137,11 @@ window.__ModuleLoader__.load({
       'card.title': '角色花名册',
       'card.add': '新建角色模板',
       'card.edit': '编辑',
-      'card.delete': '删除',
-      'card.delete.confirm': '再次点击以确认删除',
-      'card.deleting': '删除中…',
+      'card.row.edit': '编辑 {name}',
+      'card.row.delete': '删除 {name}',
+      'card.delete.title': '删除角色模板？',
+      'card.delete.body': '“{name}”将被删除，无法恢复。',
+      'card.delete.confirm': '删除',
       'card.save': '保存',
       'card.saving': '保存中…',
       'card.cancel': '取消',
@@ -144,15 +153,12 @@ window.__ModuleLoader__.load({
       'card.tier.high': '高阶模型',
       'card.model.inherit': '继承会话模型',
       'card.model.sameAsStandard': '与标准模型相同',
-      'card.model.chip': '{provider} / {model}',
-      'card.model.chip.effort': '{provider} / {model} · {effort}',
       'card.updatedAt': '更新于 {time}',
       'card.reuse': '成员复用方式',
       'card.reuse.role': '按角色复用',
       'card.reuse.task': '按任务复用',
       'card.reuse.hint.role': '按角色复用时，该角色的空闲成员接手下一个任务，忙碌时才新建成员',
       'card.reuse.hint.task': '按任务复用时，每个任务都会新建一个成员',
-      'card.model.chip.high': '{model} → 高阶',
       'card.use.title': '高阶使用记录',
       'card.use.empty': '还没有高阶调用记录',
       'card.use.row': '{template} → {member} · {time}',
@@ -193,9 +199,11 @@ window.__ModuleLoader__.load({
       'card.title': 'Role roster',
       'card.add': 'New role template',
       'card.edit': 'Edit',
-      'card.delete': 'Delete',
-      'card.delete.confirm': 'Click again to confirm deletion',
-      'card.deleting': 'Deleting…',
+      'card.row.edit': 'Edit {name}',
+      'card.row.delete': 'Delete {name}',
+      'card.delete.title': 'Delete role template?',
+      'card.delete.body': '“{name}” will be deleted. This cannot be undone.',
+      'card.delete.confirm': 'Delete',
       'card.save': 'Save',
       'card.saving': 'Saving…',
       'card.cancel': 'Cancel',
@@ -207,15 +215,12 @@ window.__ModuleLoader__.load({
       'card.tier.high': 'High-tier model',
       'card.model.inherit': 'Inherit the session model',
       'card.model.sameAsStandard': 'Same as standard',
-      'card.model.chip': '{provider} / {model}',
-      'card.model.chip.effort': '{provider} / {model} \u00b7 {effort}',
       'card.updatedAt': 'Updated {time}',
       'card.reuse': 'Reuse members',
       'card.reuse.role': 'By role',
       'card.reuse.task': 'By task',
       'card.reuse.hint.role': 'With by-role reuse, the role\'s idle member takes the next task; a new member is created only when it is busy',
       'card.reuse.hint.task': 'With by-task reuse, every task gets a new member',
-      'card.model.chip.high': '{model} → high',
       'card.use.title': 'High-tier use',
       'card.use.empty': 'No high-tier dispatches yet',
       'card.use.row': '{template} → {member} · {time}',
@@ -780,32 +785,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The chip text of one stored tier ModelRef (or the inherit label — a
-     * null standard model IS "inherit the session model"). The card's row
-     * chip wraps it once more through rowChipText when the record names a
-     * high tier.
-     */
-    function modelChipText(t, ref) {
-      if (refKey(ref) === null) return t('card.model.inherit')
-      const params = { provider: ref.provider, model: ref.model }
-      return typeof ref.reasoningEffort === 'string' && ref.reasoningEffort !== ''
-        ? t('card.model.chip.effort', { ...params, effort: ref.reasoningEffort })
-        : t('card.model.chip', params)
-    }
-
-    /**
-     * A template row's model chip: the standard model text, plus " → high"
-     * when a usable high-tier model is stored (lib/tiers.js usableModel — an
-     * unusable stored ref reads as not enabled, the same rule the spawn
-     * applies). The standard keeps its own text so an empty standard still
-     * reads "inherit the session model" rather than vanishing behind the arrow.
-     */
-    function rowChipText(t, tpl) {
-      const base = modelChipText(t, tpl?.standardModel ?? null)
-      return refKey(tpl?.highTierModel ?? null) === null ? base : t('card.model.chip.high', { model: base })
-    }
-
-    /**
      * The "+"-menu modal (ADR-0012): pick a template, optionally override the
      * member model and give a first task, then confirm. Confirming stages the
      * request and runs `/roster` — nothing is injected into the conversation.
@@ -1179,10 +1158,16 @@ window.__ModuleLoader__.load({
       const [templates, setTemplates] = React.useState({ phase: 'loading' })
       // null = list view; { mode: 'add' } | { mode: 'edit', template } = the open form.
       const [editor, setEditor] = React.useState(null)
-      // The armed (confirm-pending) delete row id — the modal's
-      // confirm-then-act pattern for destructive actions.
-      const [armed, setArmed] = React.useState(null)
+      // The template whose deletion the warning dialog is asking about
+      // ({ id, name } | null). The name is captured on click so the dialog
+      // always names the row that was clicked, never whatever the list
+      // holds when the dialog renders.
+      const [confirming, setConfirming] = React.useState(null)
       const [deleting, setDeleting] = React.useState(false)
+      // The in-flight guard a handler reads (the `deleting` state above is
+      // render-scoped: a second Confirm click before React re-renders would
+      // still see the stale `false`).
+      const deletingRef = React.useRef(false)
       const [deleteError, setDeleteError] = React.useState(null)
 
       const loadTemplates = React.useCallback(() => {
@@ -1204,24 +1189,32 @@ window.__ModuleLoader__.load({
       }, [])
       React.useEffect(() => { loadTemplates() }, [loadTemplates])
 
-      /** Delete one template after its row's two-click confirm. */
+      const closeConfirm = React.useCallback(() => { setConfirming(null) }, [])
+
+      /**
+       * Delete one template after the warning dialog's confirm. The dialog
+       * closes first so the user is never left looking at a stale question;
+       * a failure then shows the error banner, a success re-reads the list.
+       */
       const removeTemplate = async (id) => {
-        if (deleting) return
+        if (deletingRef.current) return
         const ns = rosterNs()
         if (ns?.deleteTemplate === undefined) {
+          setConfirming(null)
           setDeleteError({ code: 'roster/unavailable', message: t('templates.unavailable') })
           return
         }
+        deletingRef.current = true
         setDeleting(true)
         setDeleteError(null)
+        setConfirming(null)
         try {
           await settle(ns.deleteTemplate(id))
-          setArmed(null)
           await loadTemplates()
         } catch (error) {
           setDeleteError(error)
-          setArmed(null)
         } finally {
+          deletingRef.current = false
           setDeleting(false)
         }
       }
@@ -1234,28 +1227,33 @@ window.__ModuleLoader__.load({
         'data-agent-roster-row': String(tpl?.id ?? ''),
       },
         h('div', { className: 'agent-roster-card-row-head' },
-          h('span', { className: 'agent-roster-card-row-name', 'data-agent-roster-row-name': '' }, String(tpl?.name ?? '')),
-          h('div', { className: 'agent-roster-card-meta' },
-            h('span', { className: 'agent-roster-card-chip', 'data-agent-roster-row-model': '' }, rowChipText(t, tpl)),
+          h('div', { className: 'agent-roster-card-row-text' },
+            h('span', { className: 'agent-roster-card-row-name', 'data-agent-roster-row-name': '' }, String(tpl?.name ?? '')),
             h('span', { className: 'agent-roster-card-row-updated', 'data-agent-roster-row-updated': '' },
-              t('card.updatedAt', { time: String(tpl?.updatedAt ?? '') })))),
-        tpl?.description ? h('span', { className: 'agent-roster-card-row-desc', 'data-agent-roster-row-desc': '' }, String(tpl.description)) : null,
-        h('div', { className: 'agent-roster-card-row-actions' },
-          h('button', {
-            type: 'button',
-            className: 'agent-roster-button',
-            'data-agent-roster-row-edit': tpl?.id,
-            onClick: () => { setArmed(null); setDeleteError(null); setEditor({ mode: 'edit', template: tpl }) },
-          }, t('card.edit')),
-          h('button', {
-            type: 'button',
-            className: 'agent-roster-button',
-            'data-agent-roster-row-delete': tpl?.id,
-            disabled: deleting,
-            onClick: () => {
-              if (armed === tpl?.id) { void removeTemplate(tpl?.id) } else { setArmed(tpl?.id) }
-            },
-          }, deleting && armed === tpl?.id ? t('card.deleting') : armed === tpl?.id ? t('card.delete.confirm') : t('card.delete'))))
+              t('card.updatedAt', { time: String(tpl?.updatedAt ?? '') })),
+            tpl?.description ? h('span', { className: 'agent-roster-card-row-desc', 'data-agent-roster-row-desc': '' }, String(tpl.description)) : null),
+          // Icon-only actions on the right: the aria-label names the row,
+          // since the button itself has no text.
+          h('div', { className: 'agent-roster-card-row-actions' },
+            h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              icon: h(IconEditOutlineRegular),
+              className: 'agent-roster-row-action',
+              'aria-label': t('card.row.edit', { name: String(tpl?.name ?? '') }),
+              'data-agent-roster-row-edit': tpl?.id,
+              onClick: () => { setDeleteError(null); setEditor({ mode: 'edit', template: tpl }) },
+            }),
+            h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              icon: h(IconTrashOutlineRegular),
+              className: 'agent-roster-row-action agent-roster-row-action-danger',
+              'aria-label': t('card.row.delete', { name: String(tpl?.name ?? '') }),
+              'data-agent-roster-row-delete': tpl?.id,
+              disabled: deleting,
+              onClick: () => { setConfirming({ id: tpl?.id, name: String(tpl?.name ?? '') }) },
+            }))))
 
       return h('div', { className: 'agent-roster-card', 'data-agent-roster-card': '' },
         deleteError === null ? null : h('div', {
@@ -1274,7 +1272,7 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 className: 'agent-roster-button agent-roster-button-confirm',
                 'data-agent-roster-card-add': '',
-                onClick: () => { setArmed(null); setDeleteError(null); setEditor({ mode: 'add' }) },
+                onClick: () => { setDeleteError(null); setEditor({ mode: 'add' }) },
               }, t('card.add'))),
             templates.phase === 'loading'
               ? h('div', { className: 'agent-roster-note', 'data-agent-roster-note': 'loading' }, t('templates.loading')) : null,
@@ -1300,7 +1298,35 @@ window.__ModuleLoader__.load({
             t,
             close: () => { setEditor(null) },
             saved: () => { setEditor(null); void loadTemplates() },
-          }))
+          }),
+        // The delete confirmation (Modal.tsx:9-27 open/onClose/title/
+        // description/tone/footer/closeLabel; Escape and the mask go through
+        // onClose). A control marked data-modal-autofocus takes the initial
+        // focus (Modal.tsx body) — Cancel, never the destructive button.
+        h('div', { 'data-agent-roster-delete-dialog': '' },
+          h(Modal, {
+            open: confirming !== null,
+            onClose: closeConfirm,
+            title: t('card.delete.title'),
+            description: confirming === null ? undefined : t('card.delete.body', { name: confirming.name }),
+            tone: 'warning',
+            closeLabel: t('card.cancel'),
+            footer: [
+              h(Button, {
+                key: 'cancel',
+                variant: 'ghost',
+                'data-modal-autofocus': true,
+                'data-agent-roster-delete-cancel': '',
+                onClick: closeConfirm,
+              }, t('card.cancel')),
+              h(Button, {
+                key: 'delete',
+                variant: 'primary',
+                'data-agent-roster-delete-confirm': '',
+                onClick: () => { if (confirming !== null) void removeTemplate(confirming.id) },
+              }, t('card.delete.confirm')),
+            ],
+          })))
     }
 
     /**
@@ -1601,13 +1627,17 @@ window.__ModuleLoader__.load({
 .agent-roster-card-rows { display: flex; flex-direction: column; }
 .agent-roster-card-row { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .agent-roster-card-row:first-child { border-top: none; }
-.agent-roster-card-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-roster-card-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.agent-roster-card-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .agent-roster-card-row-name { font-size: 13px; font-weight: 500; line-height: 1.5; }
-.agent-roster-card-row-desc { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
-.agent-roster-card-meta { display: flex; align-items: center; gap: 8px; }
-.agent-roster-card-chip { font-size: 12px; font-family: var(--dsw-alias-font-mono, monospace); padding: 2px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); }
 .agent-roster-card-row-updated { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
-.agent-roster-card-row-actions { display: flex; gap: 8px; }
+.agent-roster-card-row-desc { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+/* The icon actions float to the right of the row head; margin-left: auto
+   pins them there even when the text column is short. */
+.agent-roster-card-row-actions { display: flex; flex: 0 0 auto; gap: 2px; margin-left: auto; }
+.agent-roster-row-action { width: 28px; padding: 0; color: var(--dsw-alias-label-secondary); }
+.agent-roster-row-action:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.agent-roster-row-action-danger:hover:not(:disabled) { color: var(--dsw-alias-label-error); }
 .agent-roster-card-form { display: flex; flex-direction: column; }
 .agent-roster-role-fields { display: flex; flex-direction: column; }
 .agent-roster-role-fields > * + * { border-top: 0.5px solid var(--dsw-alias-border-l2); }
