@@ -1,5 +1,22 @@
 # dsh-agent-roster Live-Host Verification Runbook
 
+## 2026-12-02 · 0.4.0 — cost tiers with fallback, dispatch policy, manager redesign (ADR-0014)
+
+Environment: profile `web`, bundle `dsh-agent-roster-0.4.0.tgz`, mounted after a `remove_bundle` + `install_bundle`; status file `tools-registered { authoring, command }`. Evidence: the controller's own session plus the two storage files. No model names or session ids here.
+
+| Check | Observed |
+|---|---|
+| Mount | `tools-registered` on the first mount after install; no `policy-failed`, no `storage-degraded` |
+| Stored records migrate on read | the four templates written by earlier releases still hold the single `defaultModel` key in the file; `roster_template_list` returned each with `standardModel` equal to that value and `cheapModel: null` |
+| `tier: cheap` on a template without a cheap model | `{ tier: "cheap", fallback: true, model: <the standard route> }` — no refusal |
+| `tier: standard` on the same template after the first member settled | `{ tier: "standard", fallback: false, reused: true }` — the cheap dispatch shares the standard member because reuse keys on the resolved route |
+| `tier: high` with a reason on a template without a high-tier model | `{ tier: "high", fallback: true, model: <the standard route> }`; the log gained a record whose `appliedModel` is that route; the log file now holds exactly ten records (it had thirteen) |
+| `tier: high` without a reason | refused `roster/bad-request` before anything started |
+| Dispatch policy in the lead's prompt | the controller session's system prompt carries the built-in policy section verbatim after the reinstall (the section is registered by the tools scope, `interpolate: false`) |
+| Older log records | the records written before this release carry no `appliedModel` and load with it absent (read as null) |
+
+Not verified live (the controller cannot drive the GUI in this session): the Settings page itself — the three tier rows, the role list with icon edit/delete, the delete confirmation, the fallback mark on the newest high-tier record — and the Plugins-page edit of the policy field. A cancelled delete must leave the row; a confirmed one on the leftover "Roster Probe" template should remove it from the storage file.
+
 ## 2026-11-27 · 0.3.0 — model tiers, resident reuse, yield after dispatch (ADR-0013), verified on the live profile
 
 Environment: profile `web`, bundle `dsh-agent-roster-0.3.0.tgz` (commit `97a6017`), host 0.2.3-alpha.2.
@@ -61,7 +78,7 @@ so `/roster` is registered on the real host.
 in session `c2b1fbc6` — with no task, from the lead's own session:
 
 - child session `5bcaa24f-…`: `subagent/descriptor` label "Code Base Explorer",
-  model `glm-5.3-flash`;
+  model (a small one);
 - the opening message (agent-message relay) carries the identity framing and
   the stand-by order verbatim, and no result-delivery guidance (caller
   delivery);
@@ -91,7 +108,7 @@ calling removed remotes.
 
 Environment: profile `web` (the user's live profile, `~/.dsh/profiles/web`),
 host `http://127.0.0.1:3080`, bundle `dsh-agent-roster-0.2.0.tgz`, DSH
-checkout `/home/ramuz/deepseek-harness`. Bash runs inside a bwrap sandbox with
+checkout `<dsh source>`. Bash runs inside a bwrap sandbox with
 its own PID namespace, so the host process and its HTTP surface are not
 reachable from the shell (`curl` returns nothing); the boot evidence therefore
 comes from the plugin's own stage record, which the host writes at mount time.
@@ -154,7 +171,7 @@ method named in them no longer exists in the plugin.
 
 Date: 2026-11-23 · bundle `dsh-agent-roster-0.1.0.tgz` (shasum
 `5781e96ef4fa413fbc1b13f90700687160642ea3`) · DSH checkout
-`/home/ramuz/deepseek-harness` (release 0.2.2-rc.5, commit 2e39e70) ·
+`<dsh source>` (release 0.2.2-rc.5, commit 2e39e70) ·
 profile `agent-roster-test` · host port 17891
 
 The recorded evidence of Task 9: prove the packed bundle on a real dsh
@@ -207,7 +224,7 @@ suite before packing: **107 pass / 0 fail**.
 
 ```
 export DSH_HOME=<repo>/.scratch/dsh-home
-node /home/ramuz/deepseek-harness/apps/cli/lib/bin.js --profile agent-roster-test \
+node <dsh source>/apps/cli/lib/bin.js --profile agent-roster-test \
   --from-default-profile web --dump-config
 ```
 
@@ -352,7 +369,7 @@ live-verified, only resource- or data-verified:
 ```
 export DSH_HOME=<repo>/.scratch/dsh-home
 export AGENT_ROSTER_STATUS_FILE=<repo>/.scratch/agent-roster-test-status.json
-node /home/ramuz/deepseek-harness/apps/cli/lib/bin.js --profile agent-roster-test --port 17891 --no-open
+node <dsh source>/apps/cli/lib/bin.js --profile agent-roster-test --port 17891 --no-open
 # driver (optional): install .scratch/roster-driver/dsh-roster-driver-0.0.3.tgz,
 # set ROSTER_DRIVER_MODE=full|list, read .scratch/roster-driver/report.json
 ```
