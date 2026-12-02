@@ -146,6 +146,10 @@ export function apply(ctx, config) {
           // text provider calls it at every prompt assembly, so a volatile
           // edit on the Plugins page reaches the lead's next step with no
           // remount (gitlab getBaseUrl precedent, packages/gitlab/lib/agent-tools.js:89-91).
+          // Host mechanism: a volatile-only change is committed into the
+          // RUNNING fiber's config refs, no remount — `_commitVolatile` calls
+          // `updateVolatile(ref, source)` on the live refs and emits
+          // `loader/volatile-update` (vendor/loader/src/config/entry.ts:173-205).
           const getPolicy = () => config.dispatchPolicy
           // Containment on this entry point (AGENTS.md): a registration
           // failure names its stage with the error text, then rethrows — the

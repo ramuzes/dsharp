@@ -1369,7 +1369,8 @@ window.__ModuleLoader__.load({
         // The delete confirmation (Modal.tsx:9-27 open/onClose/title/
         // description/tone/footer/closeLabel; Escape and the mask go through
         // onClose). A control marked data-modal-autofocus takes the initial
-        // focus (Modal.tsx body) — Cancel, never the destructive button.
+        // focus (useModalLayer.ts:70; Modal.tsx:38-39 documents it) — Cancel,
+        // never the destructive button.
         h('div', { 'data-agent-roster-delete-dialog': '' },
           h(Modal, {
             open: confirming !== null,
@@ -1705,9 +1706,13 @@ window.__ModuleLoader__.load({
 /* The icon actions float to the right of the row head; margin-left: auto
    pins them there even when the text column is short. */
 .agent-roster-card-row-actions { display: flex; flex: 0 0 auto; gap: 2px; margin-left: auto; }
-.agent-roster-row-action { width: 28px; padding: 0; color: var(--dsw-alias-label-secondary); }
-.agent-roster-row-action:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
-.agent-roster-row-action-danger:hover:not(:disabled) { color: var(--dsw-alias-label-error); }
+/* Colour rules are scoped under the row (two classes) so they outrank the
+   host Button module's single-class colour rules regardless of stylesheet
+   order; the host .button.sm rule owns the padding. */
+.agent-roster-row-action { width: 28px; }
+.agent-roster-card-row-actions .agent-roster-row-action { color: var(--dsw-alias-label-secondary); }
+.agent-roster-card-row-actions .agent-roster-row-action:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+.agent-roster-card-row-actions .agent-roster-row-action-danger:hover:not(:disabled) { color: var(--dsw-alias-label-error); }
 .agent-roster-card-form { display: flex; flex-direction: column; }
 .agent-roster-role-fields { display: flex; flex-direction: column; }
 .agent-roster-role-fields > * + * { border-top: 0.5px solid var(--dsw-alias-border-l2); }

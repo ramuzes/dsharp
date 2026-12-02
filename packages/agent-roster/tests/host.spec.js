@@ -585,6 +585,11 @@ test('RoleTemplate.parse keeps a record already in the tier shape unchanged', ()
   // A record carrying both keys keeps its own standardModel; the legacy key is dropped.
   const both = { ...modern, defaultModel: { provider: 'acme', model: 'other' } }
   assert.deepEqual(RoleTemplate.parse(both), modern)
+  // A both-keys record with a NULL standardModel still takes the legacy
+  // route: null is the schema's "no route" value, not a kept choice, so the
+  // non-null defaultModel must not be dropped.
+  const bothNull = { ...modern, standardModel: null, defaultModel: { provider: 'acme', model: 'other' } }
+  assert.deepEqual(RoleTemplate.parse(bothNull), { ...modern, standardModel: { provider: 'acme', model: 'other' } }, 'both-keys record with a null standardModel takes the defaultModel route')
 })
 
 test('RoleTemplate stays a plain object schema: its fields carry no zod effects and it can be extended', () => {

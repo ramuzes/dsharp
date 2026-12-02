@@ -35,10 +35,16 @@ await import('../client.js')
 /** Stand-in for the shared Modal primitive (ui-primitives index.ts:51):
  * a host div carrying the chrome props tests assert on (title, closeLabel,
  * onClose) plus the children — the real Modal portals to body, which no DOM
- * exists here to receive. */
+ * exists here to receive. As strict as the real one: null when closed
+ * (Modal.tsx:57) and closeLabel required unless headless (Modal.tsx:24-27);
+ * a closed dialog therefore has NO node in the tree. */
 function Modal(props) {
+  if (props?.open === false) return null
+  if (props?.headless !== true && (typeof props?.closeLabel !== 'string' || props.closeLabel === '')) {
+    throw new TypeError('Modal requires a non-empty closeLabel unless headless')
+  }
   return ReactReal.createElement('div', {
-    'data-fake-modal': props?.open === false ? 'closed' : 'open',
+    'data-fake-modal': 'open',
     title: props?.title,
     'aria-label': props?.title,
     onClick: props?.onClose,
@@ -467,9 +473,9 @@ async function typeInto(view, marker, value) {
 /** The model catalog face (remote.session.modelCatalog shape). */
 const CATALOG = {
   groups: [
-    { id: 'deepseek', name: 'DeepSeek', models: [
-      { id: 'chat', name: 'DeepSeek Chat' },
-      { id: 'reasoner', name: 'DeepSeek Reasoner', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } },
+    { id: 'acme', name: 'Acme', models: [
+      { id: 'cheap', name: 'Acme Cheap' },
+      { id: 'strong', name: 'Acme Strong', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } },
     ] },
   ],
 }
@@ -548,12 +554,12 @@ test('run(session) opens the modal through the overlay seat and cancel closes it
 })
 
 /** Templates carrying standard models, so an override has something to beat. */
-const ROUTED_RESEARCHER = { ...TEMPLATES[0], standardModel: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' } }
+const ROUTED_RESEARCHER = { ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'strong', reasoningEffort: 'high' } }
 const ROUTED_SCOUT = { ...TEMPLATES[1], name: 'Scout', standardModel: { provider: 'acme', model: 'scout-1' } }
 const withCatalog = { session: { modelCatalog: catalogFace } }
 const serving = (...templates) => healthyRoster({ listTemplates: async () => ({ ok: true, value: templates }) })
-const REASONER = JSON.stringify(['deepseek', 'reasoner'])
-const CHAT = JSON.stringify(['deepseek', 'chat'])
+const STRONG = JSON.stringify(['acme', 'strong'])
+const CHEAP = JSON.stringify(['acme', 'cheap'])
 
 /** The member-model picker trigger (asserted present so a missing picker fails as an assertion, not a TypeError). */
 function modelTrigger(view) {
@@ -649,19 +655,19 @@ test('the task field travels to the staging as typed; the host trims it', async 
 
 test('the member model starts from the template standard model, effort included', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
-  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], REASONER)
+  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], STRONG)
   assert.equal(effortTrigger(view).props['data-agent-roster-menu-value'], 'high')
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
 })
 
 test('picking another model overrides the template standard model and drops its effort', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
-  await pickMenuOption(view, 'data-agent-roster-model', CHAT)
-  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], CHAT)
-  // chat advertises no efforts: the control is hidden and the template's `high`
+  await pickMenuOption(view, 'data-agent-roster-model', CHEAP)
+  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], CHEAP)
+  // cheap advertises no efforts: the control is hidden and the template's `high`
   // must not leak into the new route.
   assert.equal(effortAreaOn(view), undefined)
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'chat' })
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'cheap' })
 })
 
 test('choosing inherit stages model null even when the template has a standard model', async () => {
@@ -686,18 +692,18 @@ test('an explicit reasoning model offers its efforts and the chosen effort is st
   const view = await openModal({ extras: withCatalog })
   assert.equal(modelTrigger(view).props['data-agent-roster-model'], 'inherit')
   assert.equal(effortAreaOn(view), undefined)
-  await pickMenuOption(view, 'data-agent-roster-model', REASONER)
+  await pickMenuOption(view, 'data-agent-roster-model', STRONG)
   assert.ok(effortAreaOn(view), 'the effort picker appears for a reasoning model')
   await pickMenuOption(view, 'data-agent-roster-effort', 'high')
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
 })
 
 test('re-picking the template standard model restores its stored effort', async () => {
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
-  await pickMenuOption(view, 'data-agent-roster-model', CHAT)
-  await pickMenuOption(view, 'data-agent-roster-model', REASONER)
+  await pickMenuOption(view, 'data-agent-roster-model', CHEAP)
+  await pickMenuOption(view, 'data-agent-roster-model', STRONG)
   assert.equal(effortTrigger(view).props['data-agent-roster-menu-value'], 'high')
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
 })
 
 test('changing only the effort keeps the template model', async () => {
@@ -705,8 +711,8 @@ test('changing only the effort keeps the template model', async () => {
   // "inherit": the user asked for another effort, not for another model.
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER), extras: withCatalog })
   await pickMenuOption(view, 'data-agent-roster-effort', 'low')
-  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], REASONER)
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'low' })
+  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], STRONG)
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'strong', reasoningEffort: 'low' })
 })
 
 test('a stored standard model with an empty provider or model reads as inherit', async () => {
@@ -727,28 +733,28 @@ test('a template whose standard model is null starts the dialog on inherit', asy
 })
 
 test('a stored effort the catalog no longer advertises stays selectable and is staged', async () => {
-  // chat advertises no efforts; a stored `high` must not be shown as "model
+  // cheap advertises no efforts; a stored `high` must not be shown as "model
   // default" while still being sent.
-  const stale = { ...TEMPLATES[0], standardModel: { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' } }
+  const stale = { ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'cheap', reasoningEffort: 'high' } }
   const view = await openModal({ roster: serving(stale), extras: withCatalog })
   assert.ok(effortAreaOn(view), 'the stored effort is offered')
   assert.equal(effortTrigger(view).props['data-agent-roster-menu-value'], 'high')
   assert.ok(texts(effortTrigger(view)).includes('high'))
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'chat', reasoningEffort: 'high' })
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'cheap', reasoningEffort: 'high' })
 })
 
 test('an override is remembered per template while the dialog stays open', async () => {
   // Deliberate (SPEC): switching templates shows the NEW template's default;
   // switching back restores the pick made for that template.
   const view = await openModal({ roster: serving(ROUTED_RESEARCHER, ROUTED_SCOUT), extras: withCatalog })
-  await pickMenuOption(view, 'data-agent-roster-model', CHAT)
+  await pickMenuOption(view, 'data-agent-roster-model', CHEAP)
   const scout = 'tpl-reviewer'
   const back = 'tpl-researcher'
   await pickMenuOption(view, 'data-agent-roster-template', scout)
   assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], JSON.stringify(['acme', 'scout-1']))
   await pickMenuOption(view, 'data-agent-roster-template', back)
-  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], CHAT)
-  assert.deepEqual((await stagedRequest(view)).model, { provider: 'deepseek', model: 'chat' })
+  assert.equal(modelTrigger(view).props['data-agent-roster-menu-value'], CHEAP)
+  assert.deepEqual((await stagedRequest(view)).model, { provider: 'acme', model: 'cheap' })
 })
 
 test('a refused staging renders its error and runs no command', async () => {
@@ -965,10 +971,10 @@ test('the standard-model picker offers the catalog through the host dropdown and
   await view.interact(() => { add.props.onClick() })
   await typeInto(view, 'data-agent-roster-role-name', 'Market Scout')
   await typeInto(view, 'data-agent-roster-role-prompt', 'You scout markets.')
-  await pickMenuOption(view, 'data-agent-roster-card-model', JSON.stringify(['deepseek', 'reasoner']))
+  await pickMenuOption(view, 'data-agent-roster-card-model', JSON.stringify(['acme', 'strong']))
   const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
   await view.interact(() => { save.props.onClick() })
-  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'reasoner' })
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'acme', model: 'strong' })
   assert.equal(view.roster.saved[0].cheapModel, null)
   assert.equal(view.roster.saved[0].highTierModel, null)
 })
@@ -1016,7 +1022,7 @@ test('in one tier row the model trigger and the effort trigger are siblings unde
 })
 
 test('editing a template with a stored standard model and effort shows both, and an effort change keeps the model', async () => {
-  const stored = { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'low' }
+  const stored = { provider: 'acme', model: 'strong', reasoningEffort: 'low' }
   const view = await mountSection({
     roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], standardModel: stored }] }) }),
     extras: { session: { modelCatalog: catalogFace } },
@@ -1026,25 +1032,28 @@ test('editing a template with a stored standard model and effort shows both, and
   // Re-resolved per call: every interact() renders a fresh vdom snapshot.
   const standard = () => tierRows(view).find((row) => row.props['data-agent-roster-tier'] === 'standard')
   const effort = () => find(standard(), (node) => node.props?.['data-agent-roster-effort'] !== undefined)
-  assert.equal(tierTrigger(view, 'data-agent-roster-card-model').props['data-agent-roster-menu-value'], REASONER)
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-model').props['data-agent-roster-menu-value'], STRONG)
   assert.ok(effort(), 'the effort trigger renders on the standard row')
   assert.equal(effort().props['data-agent-roster-menu-value'], 'low')
   assert.equal(standard().children[1].props['data-agent-roster-effort-area'], 'on')
   await pickOptionOn(view, effort(), 'high')
   assert.equal(effort().props['data-agent-roster-menu-value'], 'high')
-  assert.equal(tierTrigger(view, 'data-agent-roster-card-model').props['data-agent-roster-menu-value'], REASONER, 'the effort change leaves the model')
+  assert.equal(tierTrigger(view, 'data-agent-roster-card-model').props['data-agent-roster-menu-value'], STRONG, 'the effort change leaves the model')
   const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
   await view.interact(() => { save.props.onClick() })
-  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' })
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'acme', model: 'strong', reasoningEffort: 'high' })
 })
 
 /**
  * The delete dialog's wrapper — always mounted; the Modal's `open` flag
- * carries the state, so "closed" reads as open === false.
+ * carries the state. The real Modal returns null when closed (Modal.tsx:57),
+ * so "closed" reads as: the dialog node is absent from the tree.
  */
 const deleteDialog = (view) => find(view.vdom, (node) => node.props?.['data-agent-roster-delete-dialog'] !== undefined)
 const dialogModal = (view) => find(deleteDialog(view), (node) => node.props?.['data-fake-modal'] !== undefined)
-const dialogOpen = (view) => deleteDialog(view) !== undefined && dialogModal(view)?.props['data-fake-modal'] === 'open'
+const dialogOpen = (view) => deleteDialog(view) !== undefined && dialogModal(view) !== undefined
+/** "The dialog is closed": the wrapper is still mounted, the Modal node inside it is not. */
+const dialogClosed = (view) => deleteDialog(view) !== undefined && dialogModal(view) === undefined
 const dialogTexts = (view) => contentTexts(deleteDialog(view))
 const dialogButton = (view, marker) => find(deleteDialog(view), (node) => node.props?.[marker] !== undefined)
 const rowDelete = (view, index) => findAll(view.vdom, (node) => node.props?.['data-agent-roster-row-delete'] !== undefined)[index]
@@ -1053,7 +1062,7 @@ const rowIds = (view) => findAll(view.vdom, (node) => typeof node.props?.['data-
 
 test('delete opens one warning dialog naming the template; cancel closes it without deleting', async () => {
   const view = await mountSection()
-  assert.equal(dialogOpen(view), false, 'no dialog before a click')
+  assert.ok(dialogClosed(view), 'no dialog before a click: the dialog node is gone')
   await view.interact(() => { rowDelete(view, 1).props.onClick() })
   assert.ok(dialogOpen(view), 'the dialog opens')
   assert.equal(findAll(view.vdom, (node) => node.props?.['data-agent-roster-delete-dialog'] !== undefined).length, 1, 'one dialog')
@@ -1072,7 +1081,7 @@ test('delete opens one warning dialog naming the template; cancel closes it with
   assert.equal(confirm.props['data-modal-autofocus'], undefined, 'the destructive button does not take focus')
   assert.deepEqual(contentTexts(confirm), ['t:card.delete.confirm'])
   await view.interact(() => { cancel.props.onClick() })
-  assert.equal(dialogOpen(view), false, 'cancel closes the dialog')
+  assert.ok(dialogClosed(view), 'cancel closes the dialog: the dialog node is gone')
   assert.deepEqual(view.roster.deleted, [], 'cancel deletes nothing')
   assert.deepEqual(rowIds(view), ['tpl-researcher', 'tpl-reviewer'], 'the list is untouched')
 })
@@ -1081,7 +1090,7 @@ test('Escape and mask close (onClose) just close the dialog', async () => {
   const view = await mountSection()
   await view.interact(() => { rowDelete(view, 0).props.onClick() })
   await view.interact(() => { dialogModal(view).props.onClose() })
-  assert.equal(dialogOpen(view), false, 'onClose closes the dialog')
+  assert.ok(dialogClosed(view), 'onClose closes the dialog: the dialog node is gone')
   assert.deepEqual(view.roster.deleted, [])
   assert.deepEqual(rowIds(view), ['tpl-researcher', 'tpl-reviewer'])
 })
@@ -1098,7 +1107,7 @@ test('confirm calls deleteTemplate(id) once, closes the dialog and reloads the l
   await view.interact(() => { rowDelete(view, 1).props.onClick() })
   await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick() })
   assert.deepEqual(deleted, ['tpl-reviewer'], 'one delete call for the clicked row')
-  assert.equal(dialogOpen(view), false, 'the dialog closed')
+  assert.ok(dialogClosed(view), 'the dialog closed: the dialog node is gone')
   assert.ok(lists > listsBefore, 'the list re-read after the delete')
   assert.deepEqual(rowIds(view), ['tpl-researcher'], 'the row is gone')
   assert.equal(find(view.vdom, (node) => node.props?.['data-agent-roster-error'] !== undefined), undefined, 'no error banner after a success')
@@ -1130,14 +1139,14 @@ test('after editing a template, the dialog still names the row that was clicked'
   // open the editor, come back, and the dialog is still closed.
   await view.interact(() => { rowEdit(view, 0).props.onClick() })
   await view.interact(() => { find(view.vdom, (node) => node.props?.['data-agent-roster-card-cancel'] !== undefined).props.onClick() })
-  assert.equal(dialogOpen(view), false, 'no stale dialog after the editor round-trip')
+  assert.ok(dialogClosed(view), 'no stale dialog after the editor round-trip: the dialog node is gone')
 })
 
 test('a failed delete shows the error banner and closes the dialog', async () => {
   const view = await mountSection({ roster: healthyRoster({ deleteTemplate: async () => ({ ok: false, error: { code: 'roster/not-found', message: 'gone' } }) }) })
   await view.interact(() => { rowDelete(view, 1).props.onClick() })
   await view.interact(() => { dialogButton(view, 'data-agent-roster-delete-confirm').props.onClick() })
-  assert.equal(dialogOpen(view), false, 'the dialog closed')
+  assert.ok(dialogClosed(view), 'the dialog closed: the dialog node is gone')
   const deleteError = find(view.vdom, (node) => node.props?.['data-agent-roster-error'] === 'roster/not-found')
   assert.ok(deleteError, 'the delete failure banner renders')
   assert.ok(deleteError.props.role === 'alert', 'the banner is the existing alert')
@@ -1352,9 +1361,9 @@ test('the form saves the cheap and high-tier models and the reuse policy', async
   assert.equal(hint().props['aria-labelledby'], 'agent-roster-card-reuse-role')
   const roleTab = reuseTabs().find((tab) => texts(tab).includes('t:card.reuse.role'))
   assert.equal(roleTab.props['aria-controls'], 'agent-roster-card-reuse-role-panel', 'the selected tab controls the rendered panel')
-  await pickMenuOption(view, 'data-agent-roster-card-model', JSON.stringify(['deepseek', 'chat']))
-  await pickMenuOption(view, 'data-agent-roster-card-cheap-model', JSON.stringify(['deepseek', 'chat']))
-  await pickMenuOption(view, 'data-agent-roster-card-high-model', JSON.stringify(['deepseek', 'reasoner']))
+  await pickMenuOption(view, 'data-agent-roster-card-model', JSON.stringify(['acme', 'cheap']))
+  await pickMenuOption(view, 'data-agent-roster-card-cheap-model', JSON.stringify(['acme', 'cheap']))
+  await pickMenuOption(view, 'data-agent-roster-card-high-model', JSON.stringify(['acme', 'strong']))
   // Drive the real control: click the segment labelled with the task label.
   await view.interact(() => { reuseTabs().find((tab) => texts(tab).includes('t:card.reuse.task')).props.onClick() })
   assert.deepEqual(reuseTabs().map((tab) => tab.props['aria-selected']), [false, true])
@@ -1363,9 +1372,9 @@ test('the form saves the cheap and high-tier models and the reuse policy', async
   assert.equal(hint().props['aria-labelledby'], 'agent-roster-card-reuse-task')
   const save = find(view.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined)
   await view.interact(() => { save.props.onClick() })
-  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'deepseek', model: 'chat' })
-  assert.deepEqual(view.roster.saved[0].cheapModel, { provider: 'deepseek', model: 'chat' })
-  assert.deepEqual(view.roster.saved[0].highTierModel, { provider: 'deepseek', model: 'reasoner' })
+  assert.deepEqual(view.roster.saved[0].standardModel, { provider: 'acme', model: 'cheap' })
+  assert.deepEqual(view.roster.saved[0].cheapModel, { provider: 'acme', model: 'cheap' })
+  assert.deepEqual(view.roster.saved[0].highTierModel, { provider: 'acme', model: 'strong' })
   assert.equal(view.roster.saved[0].reuse, 'task')
 })
 

@@ -320,8 +320,8 @@ same host, `ROSTER_DRIVER_MODE=full`, report at
   tree (the data the Subagents panel renders). Its one turn ended with
   `llmMs:0` (no credentials), member committed regardless.
 * **Model inheritance (ruling 3)**: parent session
-  `modelSelection.lastUsed = {provider:"deepseek-official",
-  model:"deepseek-flash"}`; spawned child — created with NO model choice —
+  `modelSelection.lastUsed = {provider:"acme-official",
+  model:"acme-flash"}`; spawned child — created with NO model choice —
   records the **identical** `modelSelection.lastUsed`. Default spawn
   inherits the session model.
 * **Draft delivery + failure surfacing (ruling 2)**: `draft({sessionId,

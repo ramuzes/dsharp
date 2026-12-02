@@ -48,7 +48,8 @@ export const ModelRef = z.object({
  * (DomainFacility.open → parseRecord, storage-domain src/index.ts:117-141)
  * and refuses the whole unit on a domain version change, so the migration
  * lives HERE, on the read path, and the domain version stays 1. A record that
- * already has its own `standardModel` keeps it; the legacy key never survives
+ * already has its own (non-null) `standardModel` keeps it; a null one takes
+ * the legacy route; the legacy key never survives
  * a parse (parsed records never carry both keys).
  * @param {unknown} value - a raw record as stored.
  * @returns {unknown} the same record in the three-field shape.
@@ -56,7 +57,9 @@ export const ModelRef = z.object({
 export function migrateTemplateRecord(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value) || !('defaultModel' in value)) return value
   const { defaultModel, ...rest } = value
-  return rest.standardModel === undefined ? { ...rest, standardModel: defaultModel } : rest
+  // Apply the legacy route when the standard key is absent OR null: a null
+  // standardModel is the schema's "no route" value, not a kept choice.
+  return rest.standardModel == null ? { ...rest, standardModel: defaultModel } : rest
 }
 
 /**

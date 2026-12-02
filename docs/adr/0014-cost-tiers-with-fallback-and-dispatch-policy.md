@@ -33,3 +33,4 @@ The user's own working practice, written as a skill for a different workflow, al
 - The policy's default text is English and mentions the tool's tier names; a user who rewrites it can break that vocabulary, and the plugin does not check.
 - The lead's system prompt grows by one short section for every session where the roster tools are registered.
 - Records written by earlier releases load unchanged and are rewritten in the new shape on their next save.
+- The fallback mark compares a record's applied route with the template's tiers as they are now, so a template edited after the dispatch can mark a real escalation as a fallback or the reverse; accepted for a ten-record recent-history view.
