@@ -700,8 +700,10 @@ window.__ModuleLoader__.load({
             triggerClass: 'agent-roster-menu-trigger-form',
           }))
       })()
+      // Row layout sections sit side by side as a group: the form's
+      // section-hairline rule must not draw a line between two tier rows.
       const sectionProps = {
-        className: 'agent-roster-section',
+        className: layout === 'row' ? 'agent-roster-section agent-roster-tier-section' : 'agent-roster-section',
         ...(section === undefined ? {} : { 'data-agent-roster-section': section }),
       }
       if (layout === 'row') {
@@ -1717,6 +1719,8 @@ window.__ModuleLoader__.load({
 .agent-roster-role-fields { display: flex; flex-direction: column; }
 .agent-roster-role-fields > * + * { border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .agent-roster-card-form > .agent-roster-section + .agent-roster-section { padding-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+/* The tier rows form one group: no hairline between them, only before the first. */
+.agent-roster-card-form > .agent-roster-tier-section + .agent-roster-tier-section { padding-top: 0; border-top: none; }
 .agent-roster-use-rows { display: flex; flex-direction: column; }
 .agent-roster-use-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .agent-roster-use-row:first-child { border-top: none; }

@@ -511,6 +511,8 @@ test('apply registers the command, the overlay seat, dictionaries, and scoped st
   assert.match(style.textContent, /\.agent-roster-tier-row\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap/)
   assert.match(style.textContent, /\.agent-roster-tier-row > \.agent-roster-effort\s*\{[^}]*160px/)
   assert.match(style.textContent, /@media \(max-width: 360px\)\s*\{\s*\.agent-roster-tier-row > \.agent-roster-effort\s*\{[^}]*100%/)
+  // The tier rows are one group: the form's section hairline is suppressed between them.
+  assert.match(style.textContent, /\.agent-roster-card-form > \.agent-roster-tier-section \+ \.agent-roster-tier-section\s*\{[^}]*border-top: none/)
   assert.match(style.textContent, /\.agent-roster-effort\[hidden\]\s*\{\s*display: none;\s*\}/)
 })
 
@@ -1000,6 +1002,10 @@ test('in one tier row the model trigger and the effort trigger are siblings unde
   const standard = tierRows(view).find((row) => row.props['data-agent-roster-tier'] === 'standard')
   assert.ok(standard, 'the standard row carries its marker')
   assert.ok(String(standard.props.className).split(/\s+/).includes('agent-roster-tier-row'), 'the marked element is the row wrapper')
+  const tierSections = findAll(view.vdom, (node) => node.type === 'section'
+    && String(node.props?.className ?? '').split(/\s+/).includes('agent-roster-tier-section'))
+  assert.equal(tierSections.length, 3, 'each tier row sits in a section marked as a tier section, so the hairline rule skips the group')
+  assert.equal(tierSections.filter((node) => node.children?.some((child) => child?.props?.['data-agent-roster-tier'] === 'standard')).length, 1)
   // Each trigger sits inside its own menu root; the two roots are the row's
   // two children — siblings, side by side, under the marked wrapper.
   const model = tierTrigger(view, 'data-agent-roster-card-model')
