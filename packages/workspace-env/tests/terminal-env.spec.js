@@ -28,6 +28,8 @@ test('stampTerminalEnv stamps every enabled toolchain under the given root', () 
       GOCACHE: '/ws/.go-cache/build',
       GOMODCACHE: '/ws/.go-cache/mod',
       GOTELEMETRYDIR: '/ws/.go-cache/telemetry',
+      BUN_INSTALL: '/ws/.bun-cache/install',
+      BUN_INSTALL_CACHE_DIR: '/ws/.bun-cache/install/cache',
     })
   })
 })
@@ -41,8 +43,20 @@ test('stampTerminalEnv keeps explicit entries and custom dirnames', () => {
         UV_PYTHON_INSTALL_DIR: '/ws/.uv-cache/python',
         GOMODCACHE: '/ws/.gocache/mod',
         GOTELEMETRYDIR: '/ws/.gocache/telemetry',
+        BUN_INSTALL: '/ws/.bun-cache/install',
+        BUN_INSTALL_CACHE_DIR: '/ws/.bun-cache/install/cache',
       },
     )
+  })
+})
+
+test('stampTerminalEnv stamps bun alone with an explicit install dir winning', () => {
+  withEnv('DSH_WORKSPACE_ENV_TOOLS', 'bun', () => {
+    withEnv('DSH_BUN_CACHE_DIRNAME', '.bun', () => {
+      assert.deepEqual(stampTerminalEnv('/ws', { BUN_INSTALL: '/custom/bun' }), {
+        BUN_INSTALL_CACHE_DIR: '/ws/.bun/install/cache',
+      })
+    })
   })
 })
 

@@ -45,6 +45,14 @@ const TOOLCHAINS = {
       GOTELEMETRYDIR: 'telemetry',
     },
   },
+  bun: {
+    dirnameEnv: 'DSH_BUN_CACHE_DIRNAME',
+    dirname: '.bun-cache',
+    env: {
+      BUN_INSTALL: 'install',
+      BUN_INSTALL_CACHE_DIR: 'install/cache',
+    },
+  },
 }
 
 /**
