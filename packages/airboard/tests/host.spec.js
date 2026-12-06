@@ -64,6 +64,9 @@ test('resolveProxyRequest allows the read-only GET surface', () => {
     '/airboard/api/projects/CORE/resources/ADR-1/revisions/3',
     '/airboard/api/projects/CORE/resources/ADR-1/bindings',
     '/airboard/api/projects/CORE/resources/ADR-1/mr-bindings',
+    // Attachments (contract 2026-12-06.3): the list and one attachment's bytes.
+    '/airboard/api/projects/CORE/resources/ADR-1/attachments',
+    '/airboard/api/projects/CORE/resources/ADR-1/attachments/3/content',
     '/airboard/api/search',
   ]
   for (const url of allowed) {
@@ -90,6 +93,11 @@ test('resolveProxyRequest rejects writes, foreign paths, and extra segments', ()
     ['GET', '/airboard/api/me/tokens'],
     ['GET', '/airboard/api/plugins'],
     ['POST', '/airboard/api/projects/CORE/resources/ADR-1/bindings'],
+    // Attachment writes and removal stay off the read-only proxy; a bare
+    // attachment path (no /content) is not a read the viewer needs.
+    ['POST', '/airboard/api/projects/CORE/resources/ADR-1/attachments'],
+    ['DELETE', '/airboard/api/projects/CORE/resources/ADR-1/attachments/3'],
+    ['GET', '/airboard/api/projects/CORE/resources/ADR-1/attachments/3'],
     ['GET', '/airboard/api/projects/A/B'],
     ['GET', '/airboard/api/projects/CORE/resources/ADR-1/nope'],
     ['GET', '/airboard'],
@@ -137,6 +145,22 @@ test('makeProxyHandler relays an upstream response with the secret token attache
   assert.equal(calls[0].init.method, 'GET')
   assert.equal(calls[0].init.headers.authorization, 'Bearer abt_secret')
   assert.equal(calls[0].init.redirect, 'manual')
+})
+
+test('makeProxyHandler serves attachment bytes with the token and no JSON accept header', async () => {
+  // A non-JSON body: the handler must relay the bytes untouched.
+  const [calls, impl] = mockFetch({ status: 200, contentType: 'image/png', body: '\u0089PNG\u0000\n' })
+  const handler = makeProxyHandler(
+    { baseUrl: 'http://ab.antaresy.cc', token: 'abt_secret' },
+    { fetchImpl: impl },
+  )
+  const state = await round(handler, { url: '/airboard/api/projects/CORE/resources/ADR-1/attachments/3/content' })
+  assert.equal(state.status, 200)
+  assert.equal(state.headers['content-type'], 'image/png')
+  assert.equal(state.body, '\u0089PNG\u0000\n')
+  assert.equal(calls[0].url, 'http://ab.antaresy.cc/api/projects/CORE/resources/ADR-1/attachments/3/content')
+  assert.equal(calls[0].init.headers.authorization, 'Bearer abt_secret')
+  assert.equal(calls[0].init.headers.accept, undefined, 'bytes are served as stored; no content negotiation')
 })
 
 test('makeProxyHandler works unauthenticated for public endpoints', async () => {

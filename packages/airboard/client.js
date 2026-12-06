@@ -9,7 +9,7 @@
  *
  * The plugin contributes one right-Sidebar page tab — kind `airboard` — that
  * lists the AirBoard projects and their resources (ADR / PRD / SPEC / PLAN /
- * ISSUE, grouped by kind, dotted by lifecycle state) and renders the selected
+ * ISSUE / RESEARCH, grouped by kind, dotted by lifecycle state) and renders the selected
  * resource's markdown with the shared MarkdownText primitive. Data arrives
  * same-origin from the Host half's read-only proxy at /airboard, so no token
  * and no CORS are involved here. AirBoard has no push channel, so the tab
@@ -36,8 +36,8 @@ window.__ModuleLoader__.load({
     const PROXY = '/airboard'
     /** Resource-address prefix this tab claims (deep links from the chat side). */
     const RESOURCE_PREFIX = 'dsh-resource://airboard/'
-    /** One AirBoard resource id as it appears in prose: ADR-7, ISSUE-345, … */
-    const ID_PATTERN = /\b(ADR|PRD|SPEC|PLAN|ISSUE)-(\d{1,6})\b/g
+    /** One AirBoard resource id as it appears in prose: ADR-7, ISSUE-345, RESEARCH-3, … */
+    const ID_PATTERN = /\b(ADR|PRD|SPEC|PLAN|ISSUE|RESEARCH)-(\d{1,6})\b/g
 
     /**
      * Build the resource address of one document.
@@ -93,8 +93,30 @@ window.__ModuleLoader__.load({
       }
       return extractIds(text)
     }
-    /** AirBoard's five resource kinds, in display order. */
-    const KIND_ORDER = ['ADR', 'PRD', 'SPEC', 'PLAN', 'ISSUE']
+    /** AirBoard's resource kinds, in the service's display order (contract 2026-12-06.3). */
+    const KIND_ORDER = ['ADR', 'PRD', 'SPEC', 'PLAN', 'ISSUE', 'RESEARCH']
+    /**
+     * An attachment content URL as AirBoard's markdown_snippet writes it:
+     * `…/api/projects/{key}/resources/{id}/attachments/{n}/content`, either
+     * absolute (any host) or root-relative. The URL must start at a boundary
+     * (start of text, whitespace, `(`, quote, `=`), so a foreign site's
+     * `https://site/other/api/projects/...` link — where `/api/` is not the
+     * path root — is left alone.
+     */
+    const ATTACHMENT_URL = /(?<=^|[\s("'=])(?:https?:\/\/[^/\s"'<>)]+)?\/api\/projects\/[^/\s"'<>)]+\/resources\/[^/\s"'<>)]+\/attachments\/[^/\s"'<>)]+\/content/g
+    /**
+     * Route embedded attachment links and images through the Host-side proxy.
+     * The service answers attachment bytes only to a bearer token or a session
+     * cookie, and the browser has neither on this origin; the proxy adds the
+     * token. Rewritten links are absolute so the markdown renderer treats them
+     * as remote images (it stays inert for root-relative destinations).
+     * @param {string} markdown - resource body as served.
+     * @returns {string} the body with attachment URLs pointing at this origin's proxy.
+     */
+    function proxyAttachmentUrls(markdown) {
+      const origin = typeof location === 'undefined' ? '' : location.origin
+      return markdown.replace(ATTACHMENT_URL, (url) => `${origin}${PROXY}${url.slice(url.indexOf('/api/'))}`)
+    }
     /**
      * Project key → its full resource list, as the board tab last loaded it.
      * The chat action's id scan reads and fills the same cache, so a jump to
@@ -109,7 +131,7 @@ window.__ModuleLoader__.load({
     const zh = {
       'type.title': 'AirBoard',
       'guide.title': 'AirBoard 看板',
-      'guide.description': '浏览 AirBoard 项目的 ADR / PRD / SPEC / PLAN / ISSUE 文档',
+      'guide.description': '浏览 AirBoard 项目的 ADR / PRD / SPEC / PLAN / ISSUE / RESEARCH 文档',
       'project.select': '项目',
       refresh: '刷新',
       loading: '加载中…',
@@ -162,7 +184,7 @@ window.__ModuleLoader__.load({
     const en = {
       'type.title': 'AirBoard',
       'guide.title': 'AirBoard board',
-      'guide.description': 'Browse ADR / PRD / SPEC / PLAN / ISSUE documents of AirBoard projects',
+      'guide.description': 'Browse ADR / PRD / SPEC / PLAN / ISSUE / RESEARCH documents of AirBoard projects',
       'project.select': 'Project',
       refresh: 'Refresh',
       loading: 'Loading…',
@@ -537,7 +559,7 @@ window.__ModuleLoader__.load({
                     value: String(entry.rev),
                   }, `r${String(entry.rev)}${entry.rev === latestRev ? t('revLatest') : ''}`)))
                   : null),
-              h(MarkdownText, { text: viewingLatest ? (selected.content_markdown ?? '') : (doc.content ?? ''), labels }),
+              h(MarkdownText, { text: proxyAttachmentUrls(viewingLatest ? (selected.content_markdown ?? '') : (doc.content ?? '')), labels }),
               doc.phase === 'ready' ? buildMrFooter(t, doc.mrBindings) : null,
               doc.phase === 'ready' ? buildBindingsFooter(t, doc.bindings) : null)))
     }
@@ -553,7 +575,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Defensive projection of one MR binding. The service contract
-     * (2026-09-27.1) names the mr-bindings endpoint but not its row shape —
+     * (2026-09-27.1, unchanged in 2026-12-06.3) names the mr-bindings endpoint but not its row shape —
      * pick the first http(s) value under a *url-ish key* for the link and
      * prefer an explicit iid/title for the label. Re-pin against a real
      * payload once one exists.

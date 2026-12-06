@@ -119,9 +119,23 @@ test('airboard_search passes bounded filters and stringifies slim hits', async (
   registerAgentTools(ctx, client)
   const out = await ctx.registered.tools.get('airboard_search').execute({ q: 'topn filter', kind: 'ADR', limit: 999, offset: -5 }, RUN)
   const parsed = JSON.parse(out)
-  assert.equal(parsed.limit, 50, 'limit clamped to the cap')
+  assert.equal(parsed.limit, 100, 'limit clamped to the service cap (contract 2026-12-06.3)')
   assert.equal(parsed.offset, 0, 'negative offset normalized')
   assert.equal(parsed.kind, 'ADR')
+})
+
+test('airboard_search passes fields=full and RESEARCH through (contract 2026-12-06.3)', async () => {
+  const client = makeClient({ get: (path, query) => query })
+  const ctx = makeCtx()
+  registerAgentTools(ctx, client)
+  const search = ctx.registered.tools.get('airboard_search')
+  // defineTool compiles the spec into an object-root JSON Schema.
+  assert.deepEqual(search.parameters.properties.fields.enum, ['slim', 'full'])
+  assert.ok(search.parameters.properties.kind.enum.includes('RESEARCH'))
+  assert.ok(ctx.registered.tools.get('airboard_create_resource').parameters.properties.kind.enum.includes('RESEARCH'))
+  const parsed = JSON.parse(await search.execute({ q: '龙虎', kind: 'RESEARCH', fields: 'full' }, RUN))
+  assert.equal(parsed.kind, 'RESEARCH')
+  assert.equal(parsed.fields, 'full')
 })
 
 test('airboard_read_resource renders title, id, status, and full markdown', async () => {

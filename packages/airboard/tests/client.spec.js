@@ -606,19 +606,20 @@ test('the message action opens a single mentioned document directly', async () =
 test('the message action offers a picker for several mentions or projects', async () => {
   const { harness, face, Component, opened } = bootMessageAction()
   const previous = globalThis.document
-  globalThis.document = chatDocument('ADR-7 fixes ISSUE-3')
+  globalThis.document = chatDocument('ADR-7 fixes ISSUE-3, see RESEARCH-4')
   globalThis.CSS = { escape: (value) => value }
   try {
     const view = renderAction(harness, Component, face, {
       resolve: (id) => (id === 'ADR-7'
         ? [{ id: 'ADR-7', project_key: 'CORE' }, { id: 'ADR-7', project_key: 'OPS' }]
-        : [{ id: 'ISSUE-3', project_key: 'CORE' }]),
+        : [{ id, project_key: 'CORE' }]),
     })
     await view.click()
-    // Both ids appear in the menu; the ADR one still has no project picked yet.
+    // Every id appears in the menu (RESEARCH-4 included, contract 2026-12-06.3);
+    // the ADR one still has no project picked yet.
     const menu = find(view.vdom, (node) => node.props?.['data-airboard-menu'] !== undefined)
     const items = findAll(menu, (node) => node.props?.role === 'menuitem')
-    assert.deepEqual(items.map((item) => texts(item)[0]).sort(), ['ADR-7', 'ISSUE-3'])
+    assert.deepEqual(items.map((item) => texts(item)[0]).sort(), ['ADR-7', 'ISSUE-3', 'RESEARCH-4'])
     // Picking ISSUE-3 resolves to one project and jumps.
     items.find((item) => texts(item)[0] === 'ISSUE-3').props.onClick()
     await harness.settle(2)
@@ -696,6 +697,33 @@ test('the body loads projects and resources through the same-origin proxy', asyn
   assert.equal(markdown.props.text, '# ADR-2\nBecause one file is enough.')
   assert.equal(markdown.props.labels.code.copyLabel, 't:code.copy')
   assert.equal(markdown.props.labels.footnotes, 't:code.footnotes')
+})
+
+test('RESEARCH resources are listed and embedded attachment URLs route through the proxy', async () => {
+  const body = '# Findings\n![shot](http://ab.antaresy.cc/api/projects/CORE/resources/RESEARCH-1/attachments/1/content) '
+    + '[pdf](/api/projects/CORE/resources/RESEARCH-1/attachments/2/content) '
+    + '[foreign](https://example.com/other/api/projects/X/resources/A/attachments/1/content) '
+    + '[site](https://example.com/api/projects/X/resources/A/attachments/1/content)'
+  const research = { id: 'RESEARCH-1', kind: 'RESEARCH', number: 1, project_key: 'CORE', title: 'Spike: cache layouts', status: 'draft', content_markdown: body, rev: 1, updated_at: '2026-12-06 10:00:00' }
+  const view = await renderBody({
+    '/airboard/api/projects': { body: [{ key: 'CORE', name: 'Core' }] },
+    '/airboard/api/projects/CORE/resources': { body: [RESOURCES[1], research] },
+  })
+  // Contract 2026-12-06.3: the sixth kind groups last instead of being dropped.
+  const kinds = findAll(view.vdom, (node) => node.props['data-airboard-kind'] !== undefined)
+    .map((node) => node.props['data-airboard-kind'])
+  assert.deepEqual(kinds, ['ADR', 'RESEARCH'])
+  // The selection starts in ADR, so RESEARCH is folded: open it and pick the row.
+  await view.interact(() => { find(view.vdom, (node) => node.props['data-airboard-head'] === 'RESEARCH').props.onClick() })
+  await view.interact(() => { find(view.vdom, (node) => node.props['data-airboard-row'] === 'RESEARCH-1').props.onClick() })
+  const markdown = find(view.vdom, (node) => node.type === MarkdownText)
+  // Absolute and root-relative attachment URLs land on this origin's proxy
+  // (no location in this harness, so the path stays root-relative); a URL
+  // with a path before /api/ is not the service's API root and stays as is.
+  assert.equal(markdown.props.text, '# Findings\n![shot](/airboard/api/projects/CORE/resources/RESEARCH-1/attachments/1/content) '
+    + '[pdf](/airboard/api/projects/CORE/resources/RESEARCH-1/attachments/2/content) '
+    + '[foreign](https://example.com/other/api/projects/X/resources/A/attachments/1/content) '
+    + '[site](/airboard/api/projects/X/resources/A/attachments/1/content)')
 })
 
 test('selecting a row shows its markdown; the refresh command refetches', async () => {

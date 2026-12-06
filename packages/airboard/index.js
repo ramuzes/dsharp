@@ -40,13 +40,23 @@ const ALLOWED_SUBPATHS = [
   /^\/api\/projects\/[^/]+\/resources\/[^/]+\/revisions\/[^/]+$/,
   /^\/api\/projects\/[^/]+\/resources\/[^/]+\/bindings$/,
   /^\/api\/projects\/[^/]+\/resources\/[^/]+\/mr-bindings$/,
+  // Attachments (contract 2026-12-06.3): the list, and the bytes of one
+  // attachment — the latter needs the bearer token, so the browser half
+  // rewrites embedded attachment URLs onto this prefix (see client.js).
+  /^\/api\/projects\/[^/]+\/resources\/[^/]+\/attachments$/,
+  /^\/api\/projects\/[^/]+\/resources\/[^/]+\/attachments\/[^/]+\/content$/,
   /^\/api\/search$/,
 ]
+
+/** Subpaths that return bytes rather than JSON (see ALLOWED_SUBPATHS). */
+const BINARY_SUBPATHS = [/^\/api\/projects\/[^/]+\/resources\/[^/]+\/attachments\/[^/]+\/content$/]
 
 /** Upstream request timeout; AirBoard answers in well under a second locally. */
 const UPSTREAM_TIMEOUT_MS = 15_000
 /** Response size cap: docs are small; anything huge is a misrouted origin. */
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+/** Attachment content gets more room: screenshots and PDFs. */
+const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024
 
 /**
  * Decide whether a request may be proxied, and to which upstream path.
@@ -138,7 +148,9 @@ export function makeProxyHandler(config, options = {}) {
       sendJson(res, 503, 'AIRBOARD_BASE_URL_INVALID', `Cannot build a URL from the configured baseUrl: ${baseUrl}`)
       return
     }
-    const headers = { accept: 'application/json' }
+    const binary = BINARY_SUBPATHS.some((pattern) => pattern.test(resolved.subpath))
+    // Only JSON endpoints negotiate; attachment content is served as stored bytes.
+    const headers = binary ? {} : { accept: 'application/json' }
     const token = readString(config.token)
     if (token !== '') headers.authorization = `Bearer ${token}`
     let upstream
@@ -168,8 +180,9 @@ export function makeProxyHandler(config, options = {}) {
       sendJson(res, 502, 'AIRBOARD_UNREACHABLE', `AirBoard response was not readable: ${/** @type {Error} */ (error)?.message}`)
       return
     }
-    if (body.byteLength > MAX_RESPONSE_BYTES) {
-      sendJson(res, 502, 'AIRBOARD_RESPONSE_TOO_LARGE', `AirBoard response was ${body.byteLength} bytes; the cap is ${MAX_RESPONSE_BYTES}`)
+    if (body.byteLength > (binary ? MAX_ATTACHMENT_BYTES : MAX_RESPONSE_BYTES)) {
+      const cap = binary ? MAX_ATTACHMENT_BYTES : MAX_RESPONSE_BYTES
+      sendJson(res, 502, 'AIRBOARD_RESPONSE_TOO_LARGE', `AirBoard response was ${body.byteLength} bytes; the cap is ${cap}`)
       return
     }
     if (res.writableEnded) return

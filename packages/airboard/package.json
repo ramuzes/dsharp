@@ -1,7 +1,7 @@
 {
   "name": "dsh-airboard",
-  "version": "0.2.3",
-  "description": "AirBoard reader for the dsh web GUI: a right-Sidebar tab browsing ADR/PRD/SPEC/PLAN/ISSUE markdown over a Host-side read-only proxy",
+  "version": "0.3.0",
+  "description": "AirBoard reader for the dsh web GUI: a right-Sidebar tab browsing ADR/PRD/SPEC/PLAN/ISSUE/RESEARCH markdown over a Host-side read-only proxy",
   "type": "module",
   "main": "index.js",
   "exports": {

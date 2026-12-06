@@ -8,7 +8,7 @@
  * them to model-facing text without leaking upstream internals.
  *
  * The API contract follows the service's own published agent instructions
- * (GET /api/agents/instructions, contract 2026-09-27.1).
+ * (GET /api/agents/instructions, contract 2026-12-06.3).
  */
 
 /** Normalized upstream failure surfaced to tool executions. */

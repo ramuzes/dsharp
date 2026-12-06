@@ -22,12 +22,12 @@ const TEXT_OUTPUT = {
   render: (_args, value) => [{ type: 'text', text: value }],
 }
 
-const KINDS = ['ADR', 'PRD', 'SPEC', 'PLAN', 'ISSUE']
+const KINDS = ['ADR', 'PRD', 'SPEC', 'PLAN', 'ISSUE', 'RESEARCH']
 const STATUSES = ['draft', 'active', 'done', 'cancelled']
 
-/** Bounded search: the model can page with offset, not dump the index. */
+/** Bounded search: the model can page with offset, not dump the index. The service caps limit at 100. */
 const SEARCH_LIMIT_DEFAULT = 10
-const SEARCH_LIMIT_MAX = 50
+const SEARCH_LIMIT_MAX = 100
 
 export const AIRBOARD_PROMPT_TEXT =
   'AirBoard is the project knowledge base: durable ADR / PRD / SPEC / PLAN / ISSUE documents, '
@@ -69,12 +69,13 @@ export function registerAgentTools(ctx, client) {
     name: 'airboard_search',
     description: 'Full-text search across every AirBoard project. Returns slim hits '
       + '(id like ADR-42, kind, project_key, title, status, snippet, relevance score) ordered best-first; '
-      + 'follow a hit with airboard_read_resource for the full document.',
+      + 'follow a hit with airboard_read_resource for the full document, or pass fields=full to get content_markdown in the hits.',
     parameters: {
       q: { type: 'string', required: true, description: 'FTS query: bare terms (implicit AND), "quoted phrases", term OR term, prefix*. Substring matching works incl. CJK.' },
       kind: { type: 'string', enum: KINDS, description: 'Restrict to one resource kind.' },
       status: { type: 'string', enum: STATUSES, description: 'Restrict to one lifecycle state.' },
       project_key: { type: 'string', description: 'Restrict to one project.' },
+      fields: { type: 'string', enum: ['slim', 'full'], description: 'slim (default) returns hit metadata; full adds content_markdown, rev, created_by and timestamps to every hit.' },
       limit: { type: 'integer', description: `Hits per page (default ${SEARCH_LIMIT_DEFAULT}, capped at ${SEARCH_LIMIT_MAX}).` },
       offset: { type: 'integer', description: 'Pagination offset (default 0).' },
     },
@@ -83,7 +84,7 @@ export function registerAgentTools(ctx, client) {
     execute: async (args, exec) => {
       try {
         const hits = await client.get('/api/search', {
-          q: args.q, kind: args.kind, status: args.status, project_key: args.project_key,
+          q: args.q, kind: args.kind, status: args.status, project_key: args.project_key, fields: args.fields,
           limit: Math.min(Number(args.limit) || SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX),
           offset: Math.max(Number(args.offset) || 0, 0),
         }, exec?.signal)
@@ -128,7 +129,7 @@ export function registerAgentTools(ctx, client) {
     description: 'Create a new resource in a project. The server allocates the id (KIND-number) and the resource starts as draft.',
     parameters: {
       project_key: { type: 'string', required: true, description: 'Project key.' },
-      kind: { type: 'string', required: true, enum: KINDS, description: 'Document kind.' },
+      kind: { type: 'string', required: true, enum: KINDS, description: 'Document kind. A PLAN implements a SPEC; use RESEARCH for exploratory notes and ISSUE for single trackable items. Kind cannot change later.' },
       title: { type: 'string', required: true, description: 'Document title (minLength 1).' },
       markdown: { type: 'string', required: true, description: 'Full markdown body.' },
     },
