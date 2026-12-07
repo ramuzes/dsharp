@@ -105,11 +105,18 @@ host half on one row (`agent-roster`); enabling the bundle starts it.
 | Field | Type | Default | Volatile | Meaning |
 | --- | --- | --- | --- | --- |
 | `exposeAgentTools` | boolean | `true` | no | Expose the `roster_template_save` / `roster_template_list` authoring tools to the model. `roster_spawn` is always registered (the "+" flow depends on it). Structural: edits take effect after plugin reload. |
-| `dispatchPolicy` | string | the built-in policy (below) | yes | The standing instructions that tell the lead which `roster_spawn` tier (cheap / standard / high) a task takes, delivered as a system-prompt section. Re-read at every prompt assembly, so an edit on the Plugins page applies to the lead's next step; an empty value registers no section. |
+| `dispatchPolicy` | string | the built-in policy (below) | yes | The standing instructions added to the lead's system prompt: check the roster catalog before creating a subagent, and which `roster_spawn` tier (cheap / standard / high) a task takes. Re-read at every prompt assembly, so an edit on the Plugins page applies to the lead's next step; an empty value injects no section (the catalog included). |
+
+Under the policy the section also lists the **roster catalog** — one line per
+template: name, id, description and the tiers it configures. Models are
+left out on purpose: the lead names a tier, never a route. The catalog
+follows template edits on the next prompt assembly.
 
 The default `dispatchPolicy`:
 
 ```
+Before creating a subagent, first check the roster catalog below (the role templates configured for roster_spawn). When the task matches a template's role, dispatch it with roster_spawn rather than the plain subagent tool: the member then runs on the model tiers the template configures, carries the role's standing instructions, and an idle member of the role is reused instead of created anew. Use the plain subagent tool only when no template fits the task, or when the task needs a subagent that inherits this conversation's context.
+
 Choosing a tier for roster_spawn (cheap / standard / high):
 - Mechanical work — an isolated change with a complete spec, one or two files, code already written in the plan text, a small single-file review — takes cheap.
 - Integration and judgment — multi-file coordination, debugging, pattern matching, implementing from a prose description, reviewing an integration-heavy diff — takes standard. Standard is also the floor for anything that needs several turns: a cheaper model's extra turns cost more than the saving.
@@ -133,6 +140,8 @@ text. At
 unload, a domain `close()` that rejects (or throws) writes
 `storage-close-failed` carrying the error text — the release is best effort,
 so the plugin never takes the host down over it.
+A catalog refresh that fails writes `catalog-refresh-failed` with the error
+text; the lead keeps the last good catalog and its policy text.
 The store opens inside `inject(['storageDomain'])`, not from a one-shot
 `get()` at effect time. A service that is registered later in boot is waited
 for; a one-shot lookup used to miss it and keep the whole mount in memory,

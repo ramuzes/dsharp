@@ -50,7 +50,7 @@ import { requireReason } from './tiers.js'
 import { freshId } from './store.js'
 import { resolveTemplateRef, spawnFromTemplate } from './spawn.js'
 import { failureText as failure, readString } from './wire.js'
-import { policySectionName } from './policy.js'
+import { policySectionName, joinPolicyText, renderCatalog } from './policy.js'
 
 /** Plain-text tool output (session-query's TEXT_OUTPUT shape). */
 const TEXT_OUTPUT = {
@@ -119,9 +119,48 @@ function toModelRef(value) {
 const policyText = (getPolicy) => () => readString(getPolicy()).trim()
 
 /**
+ * The roster catalog's in-memory snapshot for the policy section.
+ *
+ * The section's text provider is synchronous (PromptSection.text resolves
+ * per assembly, dsh system-prompt src/index.ts:79) while `store.all()` is
+ * async, so the catalog cannot be read per assembly. The mount refreshes
+ * this cache in the background: once right after registration, and again
+ * after every template write. A refresh that fails keeps the last good
+ * snapshot and reports itself through `status.write` — never by throwing,
+ * since the provider runs inside prompt assembly and a throw there would
+ * fail every lead step (the AGENTS.md containment rule).
+ *
+ * @param {{ all(): Promise<object[]> }} store - the roster store.
+ * @param {{ write(stage: string, detail?: unknown): void }} [status] - staged
+ *   status writer; records `catalog-refresh-failed` with the error text.
+ * @returns {{ text(): string, refresh(): Promise<void>, dispose(): void }} the
+ *   snapshot as renderCatalog text, the background refresh, and the disposer
+ *   that stops a late refresh from writing into a torn-down mount.
+ */
+export function createCatalogCache(store, status) {
+  let snapshot = ''
+  let disposed = false
+  const refresh = async () => {
+    try {
+      const templates = await store.all()
+      if (!disposed) snapshot = renderCatalog(templates)
+    } catch (error) {
+      // Observed, recorded, contained: the last good catalog stays in place.
+      status?.write('catalog-refresh-failed', String(error))
+    }
+  }
+  return {
+    text: () => snapshot,
+    refresh,
+    dispose: () => { disposed = true },
+  }
+}
+
+/**
  * Register the roster tools: `roster_spawn` always (the "+" flow depends on
  * it), the authoring pair when `authoring` is true, and the dispatch-policy
- * prompt section when the policy's current text is non-empty.
+ * prompt section (policy text plus the roster catalog) when the policy's
+ * current text is non-empty.
  *
  * @param {object} scope - inject scope with `tools` and `systemPrompt`
  *   injected (accessing either on a scope that did not inject it throws in
@@ -131,11 +170,13 @@ const policyText = (getPolicy) => () => readString(getPolicy()).trim()
  *   listTemplates(): Promise<import('./store.js').RoleTemplate[]>,
  * }} service - the `agentRoster` remote (lib/roster-service.js); only the
  *   two methods above are called.
- * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string, appliedModel: import('./store.js').ModelRef | null }): Promise<void> } }, subagents: object, getPolicy?: () => unknown, onToolsRegistered?: () => void }} deps
+ * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string, appliedModel: import('./store.js').ModelRef | null }): Promise<void> } }, subagents: object, getPolicy?: () => unknown, catalog?: ReturnType<createCatalogCache>, onToolsRegistered?: () => void }} deps
  *   - the roster store (template resolution), the subagents runtime the
  *     spawn tool creates members through, the thunk reading the volatile
  *     `dispatchPolicy` Config (the section registers only when it is given),
- *     and an optional hook run once every tool is registered (right before
+ *     an optional `catalog` ({@link createCatalogCache}) whose snapshot the
+ *     section appends under the policy, and an optional hook run once every
+ *     tool is registered (right before
  *     the policy section). Passed explicitly because this callback's inject
  *     list is `['tools', 'subagents', 'systemPrompt']` — services not
  *     injected on a scope throw on access (AGENTS.md 3).
@@ -309,7 +350,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
     }))
   }
 
-  // ---- the dispatch policy (prompt section) --------------------------------
+  // ---- the dispatch policy + roster catalog (prompt section) --------------
   // Registered AFTER the tools. Anything that throws from here — the Config
   // getter inside the gate read, or section() (the real one throws a
   // TypeError on an invalid definition — dsh system-prompt src/index.ts:546-551)
@@ -319,15 +360,21 @@ export function registerRosterTools(scope, service, deps, options = {}) {
   // the gate read so the caller can tell this stage apart from a tool failure
   // (both throw from inside this call, before any disposer exists) and name
   // policy-failed rather than tools-failed.
-  // Skipped when no policy was requested (no thunk) or for a blank policy
-  // (the documented "no section" setting).
+  //
+  // The section registers only for a non-empty policy: a blank
+  // `dispatchPolicy` stays the documented "no section" switch, and the
+  // catalog never overrides it. With a policy, the section carries the
+  // policy plus the catalog cache's snapshot — possibly empty, since the
+  // first snapshot lands in the background and the roster may be empty.
+  const catalog = deps?.catalog
   if (getPolicy !== undefined) {
     try {
       // Before the gate read: a throwing Config getter must also count as
       // the policy stage (the flag is only consulted on a throw).
       deps?.onToolsRegistered?.()
-      if (policyText(getPolicy)() !== '') {
-        offs.push(scope.systemPrompt.section({
+      const policy = policyText(getPolicy)
+      if (policy() !== '') {
+        const sectionDispose = scope.systemPrompt.section({
           name: policySectionName,
           order: 2365, // after gitlab tool:gitlab (2360), before TOOL_GOAL (2400)
           // The text is user-editable, so it is registered LITERAL:
@@ -335,10 +382,20 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           // src/index.ts:80-81) keeps a `{{…}}` typed on the Plugins page
           // from throwing every lead assembly (interpolate(), :399-421).
           interpolate: false,
-          text: policyText(getPolicy),
-        }))
+          // The policy is re-read on every assembly (a Plugins-page edit
+          // applies to the lead's next step); the catalog is the cache's
+          // current snapshot.
+          text: () => joinPolicyText(policy(), catalog === undefined ? '' : catalog.text()),
+        })
+        // The cache belongs to this registration: its disposer stops a late
+        // refresh from writing into a torn-down mount.
+        offs.push(() => { sectionDispose(); catalog?.dispose() })
+        // The first snapshot lands in the background; the gate above read
+        // only the POLICY (synchronously), never the store.
+        catalog?.refresh()
       }
     } catch (error) {
+      catalog?.dispose()
       disposeAll(offs)
       throw error
     }

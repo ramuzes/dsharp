@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-roster",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A profile-wide roster of role templates with one-click team building: the \"+\" menu creates the member through the /roster command (recorded like /compact: no message in the conversation, no turn of the lead) and the member stands by until given work. Template prompt frozen; the lead names a cost tier (cheap / standard / high, resolved from the template with a fallback to its standard model) under a configurable dispatch policy; an idle member of a role is reused for its next task. The dialog can override the model per spawn. Includes roster_spawn / roster_template_save / roster_template_list agent tools and an Agent roster manager in Settings.",
   "type": "module",
   "main": "index.js",

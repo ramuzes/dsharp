@@ -28,7 +28,7 @@ import { openRosterStore } from '../lib/store.js'
 import { AgentRosterService } from '../lib/roster-service.js'
 import { registerRosterTools } from '../lib/agent-tools.js'
 import { assembleMemberOpening } from '../lib/spawn.js'
-import { DEFAULT_DISPATCH_POLICY, policySectionName } from '../lib/policy.js'
+import { CATALOG_HEADING, DEFAULT_DISPATCH_POLICY, policySectionName, renderCatalog } from '../lib/policy.js'
 
 /** Fixed timestamp for fake-service returns. */
 const T0 = '2026-11-22T12:00:00.000Z'
@@ -636,6 +636,126 @@ test('a throwing Config getter at the policy gate writes policy-failed, disposes
     assert.deepEqual(tools.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'],
       'the tools registered before the gate read are disposed')
     assert.equal(prompt.sections.length, 0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The roster catalog: the policy section also names the available templates
+// so the lead can hand a role to roster_spawn before it reaches for a plain
+// `subagent` call. The section text is a SYNCHRONOUS provider (dsh
+// system-prompt src/index.ts:79) while store.all() is async, so the catalog
+// comes from a small cache the mount refreshes in the background.
+// ---------------------------------------------------------------------------
+
+/** One template row as the store returns it. */
+const templateRow = (overrides = {}) => ({
+  id: 'a1b2c3d4e5', name: 'Senior Developer', description: 'Implements features.',
+  prompt: 'You implement.', cheapModel: null, standardModel: { provider: 'acme', model: 'fast' },
+  highTierModel: { provider: 'acme', model: 'strong', reasoningEffort: 'high' }, reuse: 'task',
+  createdAt: T0, updatedAt: T0, ...overrides,
+})
+
+test('renderCatalog lists every template with its id and the tiers it configures', () => {
+  const text = renderCatalog([
+    templateRow(),
+    templateRow({ id: 'f6e5d4c3b2', name: 'Explorer', description: '', standardModel: null, highTierModel: null,
+      cheapModel: { provider: 'acme', model: 'tiny' } }),
+    templateRow({ id: '0a0a0a0a0a', name: 'Reviewer', description: 'Reviews diffs.', cheapModel: null,
+      standardModel: null, highTierModel: null }),
+  ])
+  const lines = text.split('\n')
+  assert.equal(lines[0], CATALOG_HEADING)
+  assert.equal(lines.length, 4, 'one heading plus one line per template')
+  assert.match(lines[1], /^- Senior Developer \(a1b2c3d4e5\) — implements features\. Tiers: standard, high\./)
+  assert.match(lines[2], /^- Explorer \(f6e5d4c3b2\) Tiers: cheap\./, 'an empty description leaves no dangling dash')
+  assert.match(lines[3], /^- Reviewer \(0a0a0a0a0a\) — reviews diffs\. Tiers: none configured \(runs on the session model\)\./)
+  for (const line of lines.slice(1)) {
+    assert.doesNotMatch(line, /acme|fast|strong|tiny|high:/, 'routes stay out of the prompt: the lead names a tier, never a model (ADR-0013)')
+  }
+})
+
+test('renderCatalog returns an empty string for an empty roster', () => {
+  assert.equal(renderCatalog([]), '')
+})
+
+test('the policy section text appends the catalog under the policy, re-read from the cache on every call', async () => {
+  await withStatusFile(async () => {
+    const host = makeFakeHost()
+    // The mount opens its OWN store; the service must sit on that one, as
+    // the real factory does, or the writes below would not reach the cache.
+    const { service } = makeRoster()
+    setServiceFactoryForTests((_ctx, mountStore) => { service.store = mountStore; return service })
+    let reviewer
+    apply(host.ctx, validConfig({ dispatchPolicy: 'Always cheap.' }))
+    openStorage(host)
+    const { scope, prompt } = makeToolsInjectScope()
+    // Registration is synchronous and the store read is not: read the text
+    // right after the callback returns, before yielding.
+    let text
+    host.injects[1].fn(scope)
+    text = prompt.sections[0].text
+    assert.equal(text({}), 'Always cheap.', 'the first snapshot has not landed yet')
+    reviewer = await service.saveTemplate({ name: 'Reviewer', description: 'Reviews diffs.', prompt: 'You review.' })
+    await new Promise((resolve) => setImmediate(resolve))
+    const reviewerLine = `- Reviewer (${reviewer.id}) — reviews diffs. Tiers: none configured (runs on the session model).`
+    assert.equal(text({}), 'Always cheap.\n\n' + CATALOG_HEADING + '\n' + reviewerLine,
+      'the first snapshot lands in the background before the lead\'s next assembly')
+    // A template saved after the mount reaches the next assembly.
+    const explorer = await service.saveTemplate({ name: 'Explorer', prompt: 'You explore.', cheapModel: { provider: 'acme', model: 'tiny' } })
+    await new Promise((resolve) => setImmediate(resolve))
+    const body = text({}).split('\n')
+    assert.equal(body[0], 'Always cheap.')
+    assert.equal(body[1], '', 'policy and catalog are separated by one blank line')
+    assert.equal(body[2], CATALOG_HEADING)
+    assert.deepEqual(body.slice(3), [reviewerLine, `- Explorer (${explorer.id}) Tiers: cheap.`])
+    // And one deleted after the mount leaves it again.
+    await service.deleteTemplate(explorer.id)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.doesNotMatch(text({}), /Explorer/)
+    assert.match(text({}), /Reviewer/)
+  })
+})
+
+test('a blank dispatchPolicy registers no section even when the roster has templates: the empty policy stays the "no section" switch', async () => {
+  await withStatusFile(async () => {
+    const host = makeFakeHost()
+    const { service } = makeRoster()
+    await service.saveTemplate({ name: 'Reviewer', prompt: 'You review.' })
+    setServiceFactoryForTests(() => service)
+    apply(host.ctx, validConfig({ dispatchPolicy: '' }))
+    openStorage(host)
+    const { scope, tools, prompt } = makeToolsInjectScope()
+    host.injects[1].fn(scope)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(prompt.sections.length, 0, 'the catalog never overrides an explicitly empty policy')
+    assert.deepEqual(tools.registered.map((t) => t.name).sort(),
+      ['roster_spawn', 'roster_template_list', 'roster_template_save'])
+  })
+})
+
+test('a failing catalog refresh keeps the policy text and never throws into prompt assembly', async () => {
+  await withStatusFile(async (file) => {
+    const host = makeFakeHost()
+    const { service } = makeRoster()
+    let store
+    setServiceFactoryForTests((_ctx, mountStore) => { store = mountStore; service.store = mountStore; return service })
+    apply(host.ctx, validConfig({ dispatchPolicy: 'Always cheap.' }))
+    openStorage(host)
+    const { scope, prompt } = makeToolsInjectScope()
+    host.injects[1].fn(scope)
+    await service.saveTemplate({ name: 'Reviewer', prompt: 'You review.' })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.match(prompt.sections[0].text({}), /Reviewer/)
+    // The next refresh fails: the last good catalog stays, the policy text is
+    // untouched, and the failure is recorded rather than raised into the
+    // assembler (a throwing provider would fail every lead step).
+    const boom = new Error('storage backend went away')
+    store.all = () => Promise.reject(boom)
+    await service.saveTemplate({ name: 'Explorer', prompt: 'You explore.' })
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.match(prompt.sections[0].text({}), /Always cheap\./)
+    assert.match(prompt.sections[0].text({}), /Reviewer/, 'the last good catalog is kept')
+    assert.match(readFileSync(file, 'utf8'), /catalog-refresh-failed/, 'the failure is named in the status file')
   })
 })
 

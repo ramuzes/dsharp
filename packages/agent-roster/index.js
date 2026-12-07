@@ -25,7 +25,7 @@ import { createStaging } from './lib/staging.js'
 import { createMemberRegistry } from './lib/members.js'
 import { registerRosterCommand } from './lib/roster-command.js'
 import { AgentRosterService } from './lib/roster-service.js'
-import { registerRosterTools } from './lib/agent-tools.js'
+import { registerRosterTools, createCatalogCache } from './lib/agent-tools.js'
 import { DEFAULT_DISPATCH_POLICY } from './lib/policy.js'
 
 /** @type {any} */
@@ -107,10 +107,30 @@ export function apply(ctx, config) {
         disposeStore = () => store?.dispose?.()
         const staging = createStaging()
         // The lead's created members, for resident reuse (ADR-0013): one
-      // registry per mount, shared by the tool and the command so a member
-      // either of them created can take the other's next task.
-      const registry = createMemberRegistry()
-      const mounted = { tools: false, command: false }
+        // registry per mount, shared by the tool and the command so a member
+        // either of them created can take the other's next task.
+        const registry = createMemberRegistry()
+        // The policy section's catalog snapshot (0.5.0). Its text provider
+        // is synchronous and the store is not, so the section reads this
+        // cache; template writes refresh it. Created here, before either
+        // writer exists, so the tools callback can request the first
+        // snapshot and every later write can find it.
+        const catalog = createCatalogCache(store, status)
+        // Refresh after a template WRITE, whichever caller made it — the
+        // Settings editor through the Remote, or roster_template_save. Both
+        // end in store.put / store.delete, so the store handle is wrapped
+        // once here instead of at each caller: a new write path cannot
+        // silently leave the catalog stale. The wrapped methods keep the
+        // original contract (return value and rejection pass through).
+        for (const method of ['put', 'delete']) {
+          const original = store[method].bind(store)
+          store[method] = async (...args) => {
+            const result = await original(...args)
+            catalog.refresh()
+            return result
+          }
+        }
+        const mounted = { tools: false, command: false }
       const factory = serviceFactory ?? ((ctx2, store2, staging2) => new AgentRosterService(ctx2, store2, staging2))
       const roster = factory(ctx, store, staging)
       status.write('service-registered')
@@ -166,7 +186,7 @@ export function apply(ctx, config) {
           let toolsUp = false
           try {
             const offTools = registerRosterTools(toolScope, roster, {
-              store, subagents: toolScope.subagents, registry, getPolicy,
+              store, subagents: toolScope.subagents, registry, getPolicy, catalog,
               onToolsRegistered: () => { toolsUp = true },
             }, { authoring: exposeAgentTools })
             mounted.tools = true
