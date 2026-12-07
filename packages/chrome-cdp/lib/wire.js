@@ -18,7 +18,7 @@
  * endpoint/channel/headless/browser/toolCallTimeoutMs) are bound at
  * activation and apply after plugin reload.
  */
-import { buildSpawn, READ_ONLY_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, serverVersion } from './servers.js'
+import { buildSpawn, READ_ONLY_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, serverVersion } from './servers.js'
 import { registerApprovalGate } from './gate.js'
 import { registerStatus } from './status.js'
 import { mountPerSession } from './mount.js'
@@ -63,14 +63,28 @@ export function wireChromeCdp(ctx, config, deps = {}) {
     const list = readVolatile(config.readOnlyTools, undefined)
     return Array.isArray(list) && list.length > 0 ? list : [...READ_ONLY_BY_SERVER[structural.server]]
   }
+  // Volatile dict fields wrap their VALUES as references too - JSON shows
+  // strings while schemastery sees objects (deep-wrapped env rejected the
+  // mcp-client Config once already). Unwrap per entry.
+  const configuredEnv = structural.env === undefined
+    ? {}
+    : Object.fromEntries(Object.entries(structural.env).map(([k, v]) => [k, typeof v?.get === 'function' ? v.get() : v]))
+  // The extension token is a credential (Plugins-page secret control), never a
+  // patch field. The child-env scrub drops any ambient PLAYWRIGHT_MCP_EXTENSION_TOKEN
+  // (the name matches TOKEN), so an unset credential means the extension asks
+  // in-browser — its own default — rather than a leaked parent env.
+  const resolveEnv = async () => {
+    const credentials = (() => { try { return ctx.get?.('credentials') } catch { return undefined } })()
+    const hit = credentials === undefined ? undefined : await credentials.resolve?.(EXTENSION_TOKEN_ENV)
+    const token = typeof hit?.value === 'string' ? hit.value : ''
+    return token === '' ? {} : { [EXTENSION_TOKEN_ENV]: token }
+  }
   const mountOptions = {
     name: 'chrome-cdp',
     command: spawn.command,
     args: spawn.args,
-    // Volatile dict fields wrap their VALUES as references too - JSON shows
-    // strings while schemastery sees objects (deep-wrapped env rejected the
-    // mcp-client Config once already). Unwrap per entry.
-    ...(structural.env === undefined ? {} : { env: Object.fromEntries(Object.entries(structural.env).map(([k, v]) => [k, typeof v?.get === 'function' ? v.get() : v])) }),
+    ...(Object.keys(configuredEnv).length === 0 ? {} : { env: configuredEnv }),
+    resolveEnv,
     ...structural.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: structural.toolCallTimeoutMs },
   }
   const mount = deps.mountPerSession ?? mountPerSession

@@ -23,6 +23,11 @@ export const DEFAULT_SERVER = 'playwright'
 // browser. Valid for the default server (playwright); a server/mode mismatch
 // still fails loudly at wiring time (buildServerArgs below).
 export const DEFAULT_MODE = 'extension'
+// The Playwright Extension status page displays this name and tells the user
+// to put it in the MCP server's environment. It is a credential-shaped name,
+// so the host's child-env scrub (SENSITIVE_ENV_PATTERN matches TOKEN) drops an
+// ambient copy; the mount must pass a resolved value explicitly.
+export const EXTENSION_TOKEN_ENV = 'PLAYWRIGHT_MCP_EXTENSION_TOKEN'
 
 const ENTRIES = {
   // playwright's exports map hides ./cli.js, so resolve the package root

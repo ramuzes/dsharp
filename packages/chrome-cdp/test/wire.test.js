@@ -82,6 +82,25 @@ test('gate reads policy and per-server list live from the config', async () => {
   assert.deepEqual(await gate({ name: TOOL_PREFIX + 'navigate_page' }, next), { kind: 'allow' })
 })
 
+test('resolveEnv reads the extension token from credentials and omits it when unset', async () => {
+  const { ctx } = makeCtx()
+  const seen = []
+  ctx.get = (name) => {
+    if (name === 'credentials') return { resolve: async (ref) => { seen.push(ref); return { value: 'ext-token' } } }
+    return undefined
+  }
+  const mounts = []
+  wireChromeCdp(ctx, { ...baseConfig, mode: 'extension', endpoint: undefined }, { mountPerSession: (c, o) => mounts.push(o) })
+  assert.equal(mounts[0].env, undefined, 'the token is not copied into the wiring-time env snapshot')
+  assert.deepEqual(await mounts[0].resolveEnv(), { PLAYWRIGHT_MCP_EXTENSION_TOKEN: 'ext-token' })
+  assert.deepEqual(seen, ['PLAYWRIGHT_MCP_EXTENSION_TOKEN'])
+
+  ctx.get = () => undefined
+  const bare = []
+  wireChromeCdp(ctx, { ...baseConfig, mode: 'extension', endpoint: undefined }, { mountPerSession: (c, o) => bare.push(o) })
+  assert.deepEqual(await bare[0].resolveEnv(), {}, 'no credentials service means the extension asks in-browser')
+})
+
 test('env dict values arrive deep-unwrapped at the mount', () => {
   const { ctx, calls } = makeCtx()
   const mounts = []

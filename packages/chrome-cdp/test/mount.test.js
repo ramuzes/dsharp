@@ -109,6 +109,22 @@ test('mount failure is contained; the next agent retries', async () => {
   assert.equal(a2.ctx.plugins.length, 1, 'next agent mounts after a contained failure')
 })
 
+test('a per-mount env resolver is merged over the configured env', async () => {
+  const { ctx, listeners } = makeCtx()
+  const { ns } = fakeMcpClient()
+  mountPerSession(ctx, {
+    ...OPTIONS,
+    env: { FOO: 'from-config' },
+    resolveEnv: async () => ({ PLAYWRIGHT_MCP_EXTENSION_TOKEN: 'from-store' }),
+  }, { McpClient: ns })
+  const agent = makeAgent()
+  await listeners['agent/created'][0].fn({ agent })
+  assert.deepEqual(agent.ctx.plugins[0].cfg.env, {
+    FOO: 'from-config',
+    PLAYWRIGHT_MCP_EXTENSION_TOKEN: 'from-store',
+  })
+})
+
 test('abort before mount skips the agent', async () => {
   const { ctx, listeners } = makeCtx()
   const { ns, applied } = fakeMcpClient()

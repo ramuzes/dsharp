@@ -22,7 +22,14 @@ export function mountPerSession(ctx, options, deps = {}) {
     if (holder) return // busy: this Session continues without browser tools
     try {
       signal?.throwIfAborted?.()
-      await mountInto(agent, options, signal)
+      // Resolve per mount, not at wiring time: a token saved on the Plugins
+      // card must reach the next Session's MCP child without a plugin reload.
+      // A resolver that throws is contained below — the Session then has no
+      // browser tools, and the next agent/created retries.
+      const resolved = typeof options.resolveEnv === 'function' ? await options.resolveEnv() : {}
+      signal?.throwIfAborted?.()
+      const env = { ...(options.env ?? {}), ...(resolved ?? {}) }
+      await mountInto(agent, env === undefined || Object.keys(env).length === 0 ? options : { ...options, env }, signal)
       if (holder) return // lost a race between concurrent creations
       holder = { agent }
       agent.ctx.effect(() => {

@@ -25,6 +25,7 @@ desktop distributions.
 | `channel` | stable | chrome-devtools + auto only: canary/dev/beta/stable. |
 | `headless` | false | playwright + launch only. |
 | `browser` | chrome | playwright + launch only: chrome/chromium/firefox/webkit/msedge. |
+| extension token | - | Not a config field. The Plugins card stores `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (copied from the Playwright Extension status page) in the dsh credential store. Each Session mount resolves it into the MCP child's env — the host scrub drops that name from the ambient environment, so exporting it in the shell does not reach the child. Blank keeps the stored value. Takes effect on the next Session, no plugin reload. Without it the extension asks for approval in the browser. |
 | `approvalPolicy` | sensitive | sensitive (read-only tools pass, state-changing ask) / all / none. |
 | `readOnlyTools` | *(engine list)* | Empty = the engine's defaults; a non-empty list replaces them wholesale. |
 | `toolCallTimeoutMs` | - | Per-call timeout. |

@@ -28,6 +28,7 @@ const clientSource = () => {
 /** Marker components standing in for the shared staged-form chrome. */
 function SettingsForm(props) { return { type: 'SettingsForm', props } }
 function SettingsValueField(props) { return { type: 'SettingsValueField', props } }
+function SettingsSecretField(props) { return { type: 'SettingsSecretField', props } }
 function Tag(props) { return { type: 'Tag', props } }
 
 /**
@@ -114,7 +115,14 @@ class FakeFormModel {
         this.staged.set(name, { text: this.specOf(name).format(this.scope.getSnapshot().base?.[name]), clear: true })
         this.emit()
       },
-      save: async () => { this.staged.clear(); this.emit() },
+      save: async () => {
+        for (const [name, spec] of this.secretSpecs) {
+          const text = this.staged.get(name)?.text?.trim() ?? ''
+          if (text !== '') await spec.write(text)
+        }
+        this.staged.clear()
+        this.emit()
+      },
       discard: () => { this.staged.clear(); this.emit() },
     }
   }
@@ -144,6 +152,7 @@ const makeFakeReact = () => {
 const primitivesTable = () => ({
   SettingsForm,
   SettingsValueField,
+  SettingsSecretField,
   SettingsFormModel: FakeFormModel,
   settingsTextField: settingsTextFieldFake,
   settingsNumberField: settingsNumberFieldFake,
@@ -186,7 +195,13 @@ function applyWith(plugin, options = {}) {
   const ctx = {
     locale: { register: (ns, dicts) => { captured.locale.push({ ns, dicts }); return () => {} } },
     configForms: { get: (row) => { captured.row = row; return options.configForm ?? fakeConfigForm() } },
-    remote: { $mount: (def) => { captured.mounts.push(def); return Promise.resolve(async () => {}) } },
+    remote: {
+      $mount: (def) => { captured.mounts.push(def); return Promise.resolve(async () => {}) },
+      credentials: options.credentials ?? {
+        describe: async () => ({ ok: true, value: { PLAYWRIGHT_MCP_EXTENSION_TOKEN: { configured: false } } }),
+        set: async () => ({ ok: true }),
+      },
+    },
     slots: {
       inject: (slot, register) => { captured.slots.push({ slot, entry: register() }); return () => {} },
       register: (declaration, component) => ({ declaration, component }),
@@ -212,7 +227,7 @@ test('client.js loads through __ModuleLoader__ and registers the config card slo
   const fn = new Function('window', 'require', clientSource()) // executes the module body
   fn(globalThis.window, require)
   assert.equal(loaded.id, 'dsh-chrome-cdp')
-  assert.deepEqual(loaded.plugin.inject, ['slots', 'locale', 'configForms', 'remote'])
+  assert.deepEqual(loaded.plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'])
   assert.equal(typeof loaded.plugin.apply, 'function')
 })
 
@@ -243,7 +258,7 @@ test('apply registers the dictionary, the bundle config card slot, and the chrom
     const dict = captured.locale[0].dicts[key]
     assert.ok(dict, key)
     assert.equal(typeof dict['config.summary'], 'string')
-    for (const field of ['server', 'mode', 'endpoint', 'channel', 'approvalPolicy', 'readOnlyTools', 'toolCallTimeoutMs']) {
+    for (const field of ['server', 'mode', 'endpoint', 'channel', 'approvalPolicy', 'readOnlyTools', 'toolCallTimeoutMs', 'extensionToken']) {
       assert.equal(typeof dict[`config.${field}`], 'string', `${key} config.${field}`)
       assert.equal(typeof dict[`config.${field}Hint`], 'string', `${key} config.${field}Hint`)
     }
@@ -273,7 +288,7 @@ test('apply registers the dictionary, the bundle config card slot, and the chrom
  * markers is invoked (none of them takes children), host elements are kept
  * and their children walked, so the dropdowns can be asserted as DOM.
  */
-const PRIMITIVE_MARKERS = new Set([SettingsForm, SettingsValueField, Tag])
+const PRIMITIVE_MARKERS = new Set([SettingsForm, SettingsValueField, SettingsSecretField, Tag])
 function expand(node) {
   if (node === null || node === undefined || typeof node === 'boolean') return []
   if (Array.isArray(node)) return node.flatMap(expand)
@@ -286,7 +301,7 @@ const optionsOf = (select) => expand(select).filter((node) => node.type === 'opt
 const optionValues = (select) => optionsOf(select).map((option) => option.props.value)
 const messages = (tree, id) => tree.filter((node) => node.type === 'p' && node.props.id === `${id}-message`).map((node) => node.children[0])
 
-test('the config card renders three dropdowns, four staged text fields, its stylesheet, and no secret control', () => {
+test('the config card renders three dropdowns, four staged text fields, its stylesheet, and the extension-token secret', () => {
   const loaded = boot(makeFakeReact().react)
   const captured = applyWith(loaded.plugin)
   const card = captured.slots[0].entry
@@ -318,7 +333,10 @@ test('the config card renders three dropdowns, four staged text fields, its styl
     'chrome-cdp-config-read-only-tools',
     'chrome-cdp-config-tool-call-timeout-ms',
   ])
-  assert.ok(!tree.some((node) => node.type === 'input' && node.props.type === 'password'), 'no secret control')
+  const secret = tree.find((node) => node.type === SettingsSecretField)
+  assert.equal(secret?.props.id, 'chrome-cdp-config-extension-token', 'the extension token is a write-only secret, never a patch field')
+  assert.equal(secret.props.configured, false)
+  assert.equal(secret.props.text, '', 'a stored token is never echoed into the control')
   // Options: the schema default first (value '' stages a clear), then the
   // legal values with descriptive labels; mode lists the staged engine's only.
   assert.deepEqual(optionValues(selects[0]), ['', 'playwright', 'chrome-devtools'])
@@ -494,6 +512,11 @@ test('the status section fetches remote.chromeCdp.status() on mount and degrades
       .some((child) => child.type === 'span' && child.children?.[0] === 'status.pendingReload')
     assert.ok(badge(renderSection({ mode: { text: 'auto' }, endpoint: { text: 'http://127.0.0.1:9223' }, channel: { text: 'stable' } })), 'badge shown when mode differs')
     assert.ok(!badge(renderSection({ mode: { text: 'url' }, endpoint: { text: 'http://127.0.0.1:9223' }, channel: { text: 'stable' } })), 'no badge when values match')
+    const extension = { mode: 'extension', server: 'playwright', approvalPolicy: 'sensitive', exclusive: true }
+    const renderExtension = (form) => element.children[0].type({ t: (key) => key, status: extension, refresh: () => {}, form })
+    assert.ok(!badge(renderExtension({
+      server: { text: 'playwright' }, mode: { text: 'extension' }, endpoint: { text: '' }, channel: { text: 'stable' },
+    })), 'schema-default channel is not a pending reload on playwright')
   }
 })
 
@@ -547,6 +570,24 @@ test('field specs mirror the host Config schema', () => {
   assert.deepEqual(timeout.parse(''), { kind: 'clear' })
   assert.equal(timeout.parse('0'), undefined, 'schema min(1) mirrored: 0 blocks the save')
   assert.equal(timeout.parse('soon'), undefined)
+})
+
+test('saving the extension token writes it through credentials and never into the config form', async () => {
+  const writes = []
+  const loaded = boot(makeFakeReact().react)
+  const captured = applyWith(loaded.plugin, {
+    credentials: {
+      describe: async () => ({ ok: true, value: { PLAYWRIGHT_MCP_EXTENSION_TOKEN: { configured: writes.length > 0 } } }),
+      set: async (ref, value) => { writes.push([ref, value]); return { ok: true } },
+    },
+  })
+  const face = captured.slots[0].entry.declaration.inject()
+  face.hooks.config.subscribe(() => {})
+  face.edit('extensionToken', '  ext-token  ')
+  assert.deepEqual(writes, [], 'typing only stages')
+  await face.save()
+  assert.deepEqual(writes, [['PLAYWRIGHT_MCP_EXTENSION_TOKEN', 'ext-token']])
+  assert.equal(face.hooks.config.getSnapshot().secretConfigured, true)
 })
 
 test('the config snapshot identity is stable between notifications (React #185 regression)', () => {

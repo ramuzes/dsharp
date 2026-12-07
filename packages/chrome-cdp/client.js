@@ -13,8 +13,10 @@
  * readOnlyTools / toolCallTimeoutMs through a SettingsFormModel over the
  * shared ConfigForm of the `chrome-cdp` row (all volatile except
  * toolCallTimeoutMs), plus a live status section fed by the host half's
- * `chromeCdp` Remote namespace (lib/status.js ChromeCdpStatus). This plugin
- * stores no credentials, so the card has no secret control.
+ * `chromeCdp` Remote namespace (lib/status.js ChromeCdpStatus). The
+ * Playwright Extension token is a write-only secret (feishu-gateway
+ * pattern): staged with the form, written on save through the credentials
+ * Remote as PLAYWRIGHT_MCP_EXTENSION_TOKEN, never echoed back.
  *
  * Primitive surface (verified in the dsh checkout,
  * packages/client/ui-primitives/src/index.ts): the settings-form module
@@ -34,7 +36,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      SettingsForm, SettingsValueField, SettingsFormModel, settingsTextField, settingsNumberField, Tag,
+      SettingsForm, SettingsValueField, SettingsSecretField, SettingsFormModel, settingsTextField, settingsNumberField, Tag,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -68,6 +70,10 @@ window.__ModuleLoader__.load({
       'config.mode.url': 'url — 连接 http(s) 调试地址',
       'config.mode.ws': 'ws — 连接 ws(s) 调试地址',
       'config.mode.extension': 'extension — 经 Playwright Extension 接管运行中的 Chrome',
+      'config.extensionToken': '扩展令牌',
+      'config.extensionTokenHint': 'Playwright Extension 状态页上的 PLAYWRIGHT_MCP_EXTENSION_TOKEN。填入后存入 dsh 凭证存储，不会再次显示；留空保持已存的值。保存后下一次会话挂载生效，用来跳过浏览器里的连接确认',
+      'config.secretSet': '已配置',
+      'config.secretUnset': '未配置',
       'config.mode.auto': 'auto — Chrome ≥144 授权模式',
       'config.approvalPolicy.sensitive': 'sensitive — 敏感操作需确认',
       'config.approvalPolicy.all': 'all — 全部操作需确认',
@@ -81,7 +87,7 @@ window.__ModuleLoader__.load({
       'config.saveFailed': '保存失败',
       'config.save': '保存',
       'config.saving': '保存中…',
-      'status.title': '已挂载状态（插件重载前有效）',
+      'status.title': '当前已挂载',
       'status.pendingReload': '有改动，待插件重载生效',
       'status.mode': '连接模式',
       'status.endpoint': '调试端点',
@@ -119,6 +125,10 @@ window.__ModuleLoader__.load({
       'config.mode.url': 'url — connect to an http(s) debug address',
       'config.mode.ws': 'ws — connect to a ws(s) debug address',
       'config.mode.extension': 'extension — attach to the running Chrome via the Playwright Extension',
+      'config.extensionToken': 'Extension token',
+      'config.extensionTokenHint': 'The PLAYWRIGHT_MCP_EXTENSION_TOKEN shown on the Playwright Extension status page. Stored in the dsh credential store and never shown again; a blank draft keeps the stored value. Takes effect on the next Session mount, and skips the in-browser connection approval',
+      'config.secretSet': 'Configured',
+      'config.secretUnset': 'Not configured',
       'config.mode.auto': 'auto — Chrome ≥144 approval mode',
       'config.approvalPolicy.sensitive': 'sensitive — ask for sensitive calls',
       'config.approvalPolicy.all': 'all — ask for every call',
@@ -132,7 +142,7 @@ window.__ModuleLoader__.load({
       'config.saveFailed': 'Save failed',
       'config.save': 'Save',
       'config.saving': 'Saving…',
-      'status.title': 'Mounted state (effective until plugin reload)',
+      'status.title': 'Currently mounted',
       'status.pendingReload': 'Changes pending plugin reload',
       'status.mode': 'Mode',
       'status.endpoint': 'Endpoint',
@@ -217,6 +227,8 @@ window.__ModuleLoader__.load({
     const DEFAULT_SERVER = 'playwright'
     const DEFAULT_MODE = 'extension'
     const DEFAULT_APPROVAL_POLICY = 'sensitive'
+    /** Credential ref the Host resolves into the MCP child's env (lib/servers.js). */
+    const EXTENSION_TOKEN_ENV = 'PLAYWRIGHT_MCP_EXTENSION_TOKEN'
     /** Modes per engine, mirroring lib/servers.js MODES_BY_SERVER (host truth). */
     const MODES_BY_SERVER = Object.freeze({
       playwright: Object.freeze(['launch', 'url', 'ws', 'extension']),
@@ -409,8 +421,17 @@ window.__ModuleLoader__.load({
       const buttonStyle = { fontSize: 13, padding: '2px 10px', cursor: 'pointer' }
       // Structural fields whose staged form text differs from the mounted
       // snapshot: the mount keeps running the OLD values until plugin reload.
+      // Only fields the mount actually consumes. channel is chrome-devtools-only
+      // and endpoint is url/ws-only; the form still shows their schema defaults
+      // (channel "stable"), and comparing those to an omitted snapshot field
+      // kept the reload badge up after a no-op save.
+      const server = String(form?.server?.text || state?.server || '')
+      const mode = String(form?.mode?.text || state?.mode || '')
+      const compared = ['server', 'mode']
+      if (server === 'chrome-devtools' || state?.server === 'chrome-devtools') compared.push('channel')
+      if (mode === 'url' || mode === 'ws' || state?.mode === 'url' || state?.mode === 'ws') compared.push('endpoint')
       const pending = state !== null && state !== undefined && state.available !== false && form !== undefined
-        && ['server', 'mode', 'endpoint', 'channel'].some(f => {
+        && compared.some(f => {
           const text = form[f]?.text
           return text !== undefined && text !== '' && String(state[f] ?? '') !== String(text)
         })
@@ -465,6 +486,16 @@ window.__ModuleLoader__.load({
         h(SettingsForm, { labels: formLabels(t), state: formState, onSave: saveAndRefresh, onDiscard: discard },
           h(ServerField, { t, ...fieldProps }),
         h(ModeField, { t, ...fieldProps }),
+          h(SettingsSecretField, {
+            id: 'chrome-cdp-config-extension-token',
+            label: t('config.extensionToken'),
+            hint: t('config.extensionTokenHint'),
+            disabled: !state.writable,
+            text: state.extensionToken.text,
+            configured: state.secretConfigured,
+            stateLabel: state.secretConfigured ? t('config.secretSet') : t('config.secretUnset'),
+            onEdit: (text) => { edit('extensionToken', text) },
+          }),
           h(EndpointField, { t, ...fieldProps }),
           h(ChannelField, { t, ...fieldProps }),
           h(ApprovalPolicyField, { t, ...fieldProps }),
@@ -477,13 +508,42 @@ window.__ModuleLoader__.load({
      * snapshot is MEMOIZED: getSnapshot must return the same object between
      * notifications or React's useSyncExternalStore loops (Minified React
      * error #185). Every notification invalidates the cache; the next read
-     * recomputes. (Same pattern as the feishu-gateway card, minus its
-     * credential-presence store — this plugin has no secret state.)
-     * @param {any} ctx - client context carrying configForms.
+     * recomputes. The extension token follows the feishu-gateway card: a
+     * write-only secret spec, presence from credentials.describe, never a
+     * patch value.
+     * @param {any} ctx - client context carrying configForms + remote.credentials.
      * @returns {{face: () => object, dispose: () => void}} the slot registration inputs.
      */
     function buildConfigCard(ctx) {
       const configForm = ctx.configForms.get(ROW)
+
+      // Secret presence, refreshed on subscribe and after each write, fanned
+      // out to the card's listeners. describe() never returns the value.
+      let secretConfigured = false
+      let snapshotCache = null
+      const listeners = new Set()
+      const notify = () => {
+        snapshotCache = null
+        for (const listener of listeners) listener()
+      }
+      const refreshSecret = async () => {
+        let next = false
+        try {
+          const response = await ctx.remote.credentials.describe([EXTENSION_TOKEN_ENV])
+          next = response.ok ? (response.value?.[EXTENSION_TOKEN_ENV]?.configured ?? false) : false
+        } catch {
+          next = false
+        }
+        if (next === secretConfigured && snapshotCache !== null) return
+        secretConfigured = next
+        notify()
+      }
+      /** The secret spec's save-time write: store, then re-read presence. */
+      const writeSecret = async (text) => {
+        await ctx.remote.credentials.set(EXTENSION_TOKEN_ENV, text)
+        await refreshSecret()
+        return secretConfigured
+      }
 
       const model = new SettingsFormModel(configForm, [
         serverField,
@@ -493,7 +553,7 @@ window.__ModuleLoader__.load({
         approvalPolicyField,
         readOnlyToolsField,
         toolCallTimeoutMsField,
-      ])
+      ], [{ field: 'extensionToken', write: writeSecret }])
       const formStore = model.bind(() => ({}))
       const computeSnapshot = () => ({
         ...model.shell(),
@@ -504,9 +564,10 @@ window.__ModuleLoader__.load({
         approvalPolicy: model.field('approvalPolicy'),
         readOnlyTools: model.field('readOnlyTools'),
         toolCallTimeoutMs: model.field('toolCallTimeoutMs'),
+        extensionToken: model.field('extensionToken'),
+        secretConfigured,
       })
 
-      let snapshotCache = null
       const face = () => ({
         hooks: {
           config: {
@@ -515,22 +576,24 @@ window.__ModuleLoader__.load({
               return snapshotCache
             },
             subscribe: (listener) => {
+              listeners.add(listener)
               const wake = () => {
                 snapshotCache = null
                 listener()
               }
               const offForm = formStore.subscribe(wake)
-              return () => offForm()
+              void refreshSecret()
+              return () => { listeners.delete(listener); offForm() }
             },
           },
         },
         ...model.actions(),
       })
-      return { face, dispose: () => { model.dispose(); snapshotCache = null } }
+      return { face, dispose: () => { model.dispose(); listeners.clear(); snapshotCache = null } }
     }
 
     return {
-      inject: ['slots', 'locale', 'configForms', 'remote'],
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'],
       apply(ctx) {
         pluginCtx = ctx
         const card = buildConfigCard(ctx)

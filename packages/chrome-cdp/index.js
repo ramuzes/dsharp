@@ -8,7 +8,10 @@
  * Every Plugins-editable field is volatile except toolCallTimeoutMs;
  * structural fields (server/mode/endpoint/channel/headless/browser/
  * toolCallTimeoutMs) take effect after plugin reload - behavioral fields
- * (approvalPolicy/readOnlyTools) apply live.
+ * (approvalPolicy/readOnlyTools) apply live. The Playwright Extension token
+ * is not a config field: the card stores it as the credential
+ * PLAYWRIGHT_MCP_EXTENSION_TOKEN, and each Session mount resolves it into
+ * the MCP child's env (the host scrub would otherwise drop that name).
  *
  * Schema constructors verified against the installed @deepseek-ai/schemastery
  * (Schema.array(String), Schema.union([Schema.const(...)]), .pattern/.default/
