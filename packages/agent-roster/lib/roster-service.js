@@ -64,17 +64,51 @@ export class AgentRosterService extends TypertRemoteService {
    * @param {ReturnType<typeof import('./store.js').openRosterStore>} store
    * @param {ReturnType<typeof import('./staging.js').createStaging>} staging - the
    *   dialog's one-shot member requests, consumed by the `/roster` command.
+    * @param {ReturnType<typeof import('./members.js').createMemberRegistry>} [members]
+    *   - the lead's member registry; its compaction marks are the
+    *   compact-on-reuse hand-off (takeCompactionMark below).
    */
-  constructor(ctx, store, staging) {
+  constructor(ctx, store, staging, members) {
     super(ctx, 'agentRoster', { namespace: 'agentRoster' })
     this.store = store
     this.staging = staging
+    this.members = members
   }
 
   /** Every stored template, insertion order. @Remote */
   async listTemplates() {
     return this.store.all()
   }
+
+  /**
+    * Does this member's next turn start with a compaction? Takes the mark a
+    * reuse dispatch set (lib/spawn.js), so one reuse compacts once. Called by
+    * the preset companion (lib/compact-on-reuse.js) at the member's first
+    * pre-step; deliberately NOT a Remote: it is an in-process hand-off.
+    * @param {string} childId - the member's session id (the agent's own id).
+    * @returns {boolean}
+    */
+  takeCompactionMark(childId) {
+    return this.members?.takeCompactionMark?.(readString(childId)) ?? false
+  }
+
+  /**
+    * Record how one compact-on-reuse attempt ended (`compacted`, `skipped`
+    * or `failed`), for the mount's own log: the preset companion has no
+    * status file of its own, and a failure must not be silent.
+    * @param {{ outcome: 'compacted' | 'skipped' | 'failed', childId: string }} note
+    */
+  noteCompaction(note) {
+    this.compactionStats ??= { compacted: 0, skipped: 0, failed: 0 }
+    const outcome = note?.outcome
+    if (outcome !== 'compacted' && outcome !== 'skipped' && outcome !== 'failed') return
+    this.compactionStats[outcome] += 1
+    if (outcome === 'failed') {
+      // Never touch a context service on a failure path unguarded
+      // (AGENTS.md, feishu 0.2.0): the log call is the only effect here.
+      try { this.ctx?.logger?.warn?.(`agent-roster: compact-on-reuse failed for member "${readString(note.childId)}": ${note.error ?? ''}`) } catch { /* best effort */ }
+    }
+   }
 
   /**
    * Create (no `id` → fresh id, timestamps set) or update one template.
@@ -127,6 +161,7 @@ export class AgentRosterService extends TypertRemoteService {
         standardModel: tierField(input, existing, 'standardModel'),
         highTierModel: tierField(input, existing, 'highTierModel'),
         reuse: input?.reuse === undefined ? existing?.reuse ?? 'role' : input.reuse,
+        compactOnReuse: typeof input?.compactOnReuse === 'boolean' ? input.compactOnReuse : existing?.compactOnReuse ?? false,
         id: targetId,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,

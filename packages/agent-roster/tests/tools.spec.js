@@ -295,7 +295,7 @@ test('save calls the service method with the mapped input and summarizes its ret
   assert.deepEqual(JSON.parse(result), { id: 't1', name: 'Writer', updatedAt: T0 })
 })
 
-test('list omits prompt: records carry exactly id, name, description, cheapModel, standardModel, highTierModel, reuse, updatedAt', async () => {
+test('list omits prompt: records carry exactly id, name, description, cheapModel, standardModel, highTierModel, reuse, compactOnReuse, updatedAt', async () => {
   const { service } = makeRoster()
   await service.saveTemplate({
     name: 'Reviewer', prompt: 'Review diffs.', description: 'desc',
@@ -308,7 +308,7 @@ test('list omits prompt: records carry exactly id, name, description, cheapModel
   assert.equal(records.length, 2)
   assert.deepEqual(records.map((r) => r.name), ['Reviewer', 'Writer'], 'insertion order')
   assert.deepEqual(Object.keys(records[0]).sort(),
-    ['cheapModel', 'description', 'highTierModel', 'id', 'name', 'reuse', 'standardModel', 'updatedAt'])
+    ['cheapModel', 'compactOnReuse', 'description', 'highTierModel', 'id', 'name', 'reuse', 'standardModel', 'updatedAt'])
   for (const rec of records) {
     assert.equal('prompt' in rec, false, 'prompt deliberately omitted to keep context light')
   }
@@ -408,7 +408,7 @@ test('save with standard_model: null clears the stored model through the tool sc
   assert.equal(stored.prompt, 'v2')
 })
 
-test('roster_template_save declares exactly seven parameters and no default_model; the key maps nowhere', async () => {
+test('roster_template_save declares exactly eight parameters and no default_model; the key maps nowhere', async () => {
   // Controller ruling: the save tool is by-name-only (no `id` parameter) and
   // the legacy `default_model` key is gone — the three tier keys replace it.
   const recording = makeRecordingService()
@@ -416,7 +416,7 @@ test('roster_template_save declares exactly seven parameters and no default_mode
   registerRosterTools(scope, recording)
   const save = toolOf(scope, 'roster_template_save')
   assert.deepEqual(Object.keys(save.parameters.properties).sort(),
-    ['cheap_model', 'description', 'high_tier_model', 'name', 'prompt', 'reuse', 'standard_model'])
+    ['cheap_model', 'compact_on_reuse', 'description', 'high_tier_model', 'name', 'prompt', 'reuse', 'standard_model'])
   assert.deepEqual(save.parameters.required, ['name', 'prompt'])
   for (const key of ['cheap_model', 'standard_model', 'high_tier_model']) {
     // The exact object-or-null shape of a tool-facing model parameter.

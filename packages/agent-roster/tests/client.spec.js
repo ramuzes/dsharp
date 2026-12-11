@@ -950,7 +950,38 @@ test('the add form gates on name+prompt, defaults every tier to null, and sends 
   assert.equal(view.roster.saved[0].standardModel, null)
   assert.equal(view.roster.saved[0].highTierModel, null)
   assert.equal('defaultModel' in view.roster.saved[0], false, 'the legacy defaultModel key is never sent')
-  assert.deepEqual(Object.keys(view.roster.saved[0]).sort(), ['cheapModel', 'description', 'highTierModel', 'name', 'prompt', 'reuse', 'standardModel'])
+  assert.deepEqual(Object.keys(view.roster.saved[0]).sort(), ['cheapModel', 'compactOnReuse', 'description', 'highTierModel', 'name', 'prompt', 'reuse', 'standardModel'])
+})
+
+test('the compact-on-reuse box is off by default, saves its state, and prefills only a stored true', async () => {
+  const boxOf = (view) => find(find(view.vdom, (node) => node.props?.['data-agent-roster-compact'] !== undefined),
+    (node) => node.props?.['data-agent-roster-compact-input'] !== undefined)
+  // New template: unchecked, and an untouched save sends false.
+  const fresh = await mountSection()
+  await fresh.interact(() => { find(fresh.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined).props.onClick() })
+  assert.equal(boxOf(fresh).props.checked, false)
+  assert.ok(texts(find(fresh.vdom, (node) => node.props?.['data-agent-roster-compact-hint'] !== undefined)).includes('t:card.compact.hint'))
+  await typeInto(fresh, 'data-agent-roster-role-name', 'Market Scout')
+  await typeInto(fresh, 'data-agent-roster-role-prompt', 'You scout markets.')
+  await fresh.interact(() => { boxOf(fresh).props.onChange({ target: { checked: true } }) })
+  assert.equal(boxOf(fresh).props.checked, true)
+  await fresh.interact(() => { find(fresh.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined).props.onClick() })
+  assert.equal(fresh.roster.saved[0].compactOnReuse, true)
+  assert.equal(boxOf(fresh), undefined, 'a successful save closes the form')
+  // A second template left untouched sends an explicit false, never an omitted key.
+  await fresh.interact(() => { find(fresh.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined).props.onClick() })
+  await typeInto(fresh, 'data-agent-roster-role-name', 'Market Writer')
+  await typeInto(fresh, 'data-agent-roster-role-prompt', 'You write about markets.')
+  await fresh.interact(() => { find(fresh.vdom, (node) => node.props?.['data-agent-roster-card-save'] !== undefined).props.onClick() })
+  assert.equal(fresh.roster.saved[1].compactOnReuse, false)
+  // Edit: a stored true prefills the box; a stored false or none does not.
+  for (const [stored, expected] of [[true, true], [false, false], [undefined, false]]) {
+    const edit = await mountSection({
+      roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], ...(stored === undefined ? {} : { compactOnReuse: stored }) }] }) }),
+    })
+    await edit.interact(() => { find(edit.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined).props.onClick() })
+    assert.equal(boxOf(edit).props.checked, expected)
+  }
 })
 
 test('edit prefills the shared fields and saves through saveTemplate with the id', async () => {

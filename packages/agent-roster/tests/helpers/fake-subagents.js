@@ -36,7 +36,7 @@ export const isValidChildName = (value) => /^[a-z][a-z0-9-]{0,31}$/u.test(value)
  * root's direct-child names. `startActivation` records every spec and applies
  * the real admission strictness (see file header).
  */
-export function fakeSubagents({ root, known = [root], children = [], activations = [], messages = [], activityOf, childIdOf }) {
+export function fakeSubagents({ root, known = [root], children = [], activations = [], messages = [], activityOf, childIdOf, failMessagesWith }) {
   // Default: a created member stands by (inactive) until something wakes it.
   const activity = activityOf ?? ((childId) => (children.some((entry) => entry.id === childId) ? 'inactive' : undefined))
   const idOf = childIdOf ?? ((ordinal) => `cs-${ordinal}`)
@@ -91,6 +91,9 @@ export function fakeSubagents({ root, known = [root], children = [], activations
       if (!Array.isArray(content) || content.some((block) => block?.type !== 'text' || typeof block.text !== 'string')) {
         throw new Error('content must be an array of text ContentBlocks')
       }
+      // A delivery can fail after admission checks (a closing activation, a
+      // cold target that cannot be restored): the manager rejects the send.
+      if (failMessagesWith !== undefined) throw failMessagesWith
       messages.push({ sender, targetId, content, options })
       return 'm1'
     },

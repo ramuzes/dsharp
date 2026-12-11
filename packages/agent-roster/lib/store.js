@@ -69,6 +69,10 @@ export function migrateTemplateRecord(value) {
  * tasks), `standardModel` (the template's default route), `highTierModel`
  * (escalations on a stated basis). `reuse` selects what a resident member is
  * reused across: 'role' (any task for the template) or 'task' (one task).
+ * `compactOnReuse` asks that a member reused for a task has its earlier
+ * history compacted before it reads that task (ADR-0015); it needs the
+ * Agent Template preset (or the companion row mounted in the session's own
+ * preset) — without it the flag is stored and reported, and nothing waits.
  *
  * Schema form: a PLAIN z.object, so `.extend` keeps working for the WRITE
  * schema's refines in lib/roster-service.js (a z.preprocess / .transform /
@@ -90,6 +94,7 @@ export const RoleTemplate = withReadMigration(z.object({
   standardModel: ModelRef.nullable().default(null),
   highTierModel: ModelRef.nullable().default(null),
   reuse: z.enum(['role', 'task']).default('role'),
+  compactOnReuse: z.boolean().default(false),
   createdAt: z.string(),
   updatedAt: z.string(),
 }), migrateTemplateRecord)

@@ -98,7 +98,27 @@ Live-host verification runbook (recorded evidence): `scripts/live-verify.md`.
 
 Plugins → **Add plugin** → point it at this package's local directory
 (`packages/agent-roster`). The bundle layer (`cordis.patch.yml`) mounts the
-host half on one row (`agent-roster`); enabling the bundle starts it.
+host half on one row (`agent-roster`) and declares the Agent Template
+preset; enabling the bundle starts it.
+
+### The Agent Template preset
+
+The bundle also declares an agent preset, **Agent Template**: the shipped
+`standard` preset plus one row of this package inside its compaction group.
+It is what makes **compact-on-reuse** work — a template with
+`compactOnReuse` on hands a reused member a summary of its earlier history
+instead of the full record, before the member reads its next task.
+
+- To use it, select **Agent Template** for the session (or make it the
+  default preset). Members inherit it from the lead. Under any other preset
+  the flag is stored and nothing is compacted.
+- Each compaction is one extra model request; a history shorter than four
+  items is left alone, and a failed compaction never blocks the task.
+- Turn it on per template: the **Compact history before reuse** box in the
+  editor, or `compact_on_reuse` in `roster_template_save`.
+- The preset's plugin list is a generated copy of `standard`. After a dsh
+  upgrade re-run `npm run gen-preset` from the dsh checkout and release, or
+  the preset keeps the older standard composition.
 
 ## Configuration reference
 

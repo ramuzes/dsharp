@@ -1,5 +1,23 @@
 # dsh-agent-roster Live-Host Verification Runbook
 
+## 2026-12-11 · 0.6.0 — Agent Template preset and compact-on-reuse (ADR-0015), verified on a dedicated test profile
+
+Environment: a test profile created from the default web profile, host 0.2.3-alpha.2, packed bundle `dsh-agent-roster-0.6.0.tgz`, a throwaway driver bundle with a spy model that records every request it receives. No real model, no session ids and no paths here. The driver created a session on the **Agent Template** preset, saved a template with `compactOnReuse: true` through the roster service and called the registered `roster_spawn` tool twice.
+
+| Check | Observed |
+|---|---|
+| Mount | status file `tools-registered { authoring, command }`; host output is the one boot line, no warning, no crash |
+| Preset declared | the composed configuration carries `preset-agent-template` / `id: agent-template`, and the companion row inside its compaction group; the session reports it as its preset |
+| First dispatch | `reused: false`, no `compactOnReuse` key in the result |
+| Second dispatch | `reused: true, compactOnReuse: true`, same member name |
+| The member's second turn | `turn/start` → `compaction/start`, `compaction/summary`, replacement, `compaction/end` → `step/start` → request; one request with purpose `compaction` carrying the earlier history |
+| What the member read for task B | system prompt, the checkpoint summary, its last reply, the new task — the first task's messages are gone from the request |
+| Roster counters | `{ compacted: 1, skipped: 0, failed: 0 }` |
+
+Established earlier the same day with a bare probe on the same host: a top-level listener is dispatched for the member but cannot reach the preset's `compaction` engine, and a bundle patch cannot insert into a preset's group — the two facts behind the preset design.
+
+Not verified live: the checkbox in the Settings editor (covered by the client suite on real React), and behaviour with a real model.
+
 ## 2026-12-02 · 0.4.0 — cost tiers with fallback, dispatch policy, manager redesign (ADR-0014)
 
 Environment: profile `web`, bundle `dsh-agent-roster-0.4.0.tgz`, mounted after a `remove_bundle` + `install_bundle`; status file `tools-registered { authoring, command }`. Evidence: the controller's own session plus the two storage files. No model names or session ids here.

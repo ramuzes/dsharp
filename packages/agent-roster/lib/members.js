@@ -34,11 +34,23 @@ export function modelKeyOf(model) {
  *   remember(rootId: string, childId: string, entry: { templateId: string, modelKey: string, name: string, tier: string }): void,
  *   candidates(rootId: string, templateId: string, modelKey: string): string[],
  *   entryOf(rootId: string, childId: string): { templateId: string, modelKey: string, name: string, tier: string } | undefined,
+ *   markCompaction(childId: string): void,
+ *   takeCompactionMark(childId: string): boolean,
+ *   clearCompactionMark(childId: string): void,
+ *   pendingCompactions(): number,
  * }}
  */
 export function createMemberRegistry() {
   /** @type {Map<string, Map<string, Map<string, Map<string, { templateId: string, modelKey: string, name: string, tier: string }>>>>} */
   const members = new Map()
+  /**
+   * Children whose NEXT turn must start with a compaction (ADR-0015): set by
+   * a reuse dispatch under a `compactOnReuse` template (lib/spawn.js), taken
+   * by the preset companion at that turn's first pre-step
+   * (lib/compact-on-reuse.js). Keyed by child session id alone — a mark is
+   * read by the agent's own id, with no tree context in the pre-step payload.
+   */
+  const compactionMarks = new Set()
   const bucketOf = (rootId, templateId, modelKey) => {
     let root = members.get(rootId)
     if (root === undefined) members.set(rootId, (root = new Map()))
@@ -62,6 +74,18 @@ export function createMemberRegistry() {
         }
       }
       return undefined
+    },
+    markCompaction(childId) {
+      compactionMarks.add(childId)
+    },
+    takeCompactionMark(childId) {
+      return compactionMarks.delete(childId)
+    },
+    clearCompactionMark(childId) {
+      compactionMarks.delete(childId)
+    },
+    pendingCompactions() {
+      return compactionMarks.size
     },
   }
 }

@@ -131,8 +131,14 @@ export function apply(ctx, config) {
           }
         }
         const mounted = { tools: false, command: false }
-      const factory = serviceFactory ?? ((ctx2, store2, staging2) => new AgentRosterService(ctx2, store2, staging2))
-      const roster = factory(ctx, store, staging)
+      // The registry is passed in, never assigned afterwards: the test seam's
+      // factory may return anything (lib/roster-service.js `members`).
+      const factory = serviceFactory
+        ?? ((ctx2, store2, staging2, members2) => new AgentRosterService(ctx2, store2, staging2, members2))
+      // The lead's member registry is also the compact-on-reuse hand-off
+      // (ADR-0015): a reuse sets a mark here (lib/spawn.js) and the preset
+      // companion takes it through the service (lib/roster-service.js).
+      const roster = factory(ctx, store, staging, registry)
       status.write('service-registered')
       status.write('done')
       // The tools inject below may not run for a long time (or ever, on a host

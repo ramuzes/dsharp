@@ -200,7 +200,9 @@ export async function resolveTemplateRef(store, reference) {
  *   the activation's model-facing name, the child session id when exposed,
  *   the applied model (null = inherited), the tier requested or matched, whether
  *   a fallback route was used (always false for a dialog choice), and
- *   `reused` (true when an idle resident member took the request).
+ *   `reused` (true when an idle resident member took the request), and
+ *   `compactOnReuse` (true when this reuse asked for a compaction before
+ *   the member reads the task; always false for a creation).
  * @throws {RemoteError} `roster/no-subagents`, `roster/bad-request` (tier
  *   outside TIERS, invalid explicit model).
  * @throws {Error} when `input.agent` is absent (tool misuse, not a data error).
@@ -266,9 +268,23 @@ export async function spawnFromTemplate(scope, deps, input) {
         // tree's live root Agent, content is a ContentBlock[], and
         // `options.signal` is dereferenced first. A rejected delivery is the
         // caller's error: it is not retried with a second member.
-        await subagents.sendMessage(root, idle.childId, [{ type: 'text', text: assembleTaskMessage(task) }], { signal })
+        // Compact-on-reuse (ADR-0015): the mark is set BEFORE the message is
+        // accepted — the member's turn may start the moment it is — and is
+        // taken at that turn's first pre-step (lib/compact-on-reuse.js). A
+        // rejected delivery takes it back: a mark left behind would compact
+        // some later, unrelated turn.
+        if (template.compactOnReuse === true) registry.markCompaction(idle.childId)
+        try {
+          await subagents.sendMessage(root, idle.childId, [{ type: 'text', text: assembleTaskMessage(task) }], { signal })
+        } catch (error) {
+          registry.clearCompactionMark(idle.childId)
+          throw error
+        }
       }
-      return { name: idle.name, childSessionId: idle.childId, model, tier, fallback, reused: true }
+      return {
+        name: idle.name, childSessionId: idle.childId, model, tier, fallback, reused: true,
+        compactOnReuse: template.compactOnReuse === true && task !== '',
+      }
     }
   }
 
@@ -320,5 +336,6 @@ export async function spawnFromTemplate(scope, deps, input) {
     fallback,
     // A creation is never a reuse.
     reused: false,
+    compactOnReuse: false,
   }
 }

@@ -159,6 +159,8 @@ window.__ModuleLoader__.load({
       'card.reuse.task': '按任务复用',
       'card.reuse.hint.role': '按角色复用时，该角色的空闲成员接手下一个任务，忙碌时才新建成员',
       'card.reuse.hint.task': '按任务复用时，每个任务都会新建一个成员',
+      'card.compact': '复用前压缩历史',
+      'card.compact.hint': '成员接手新任务前，把之前的对话压成一条摘要（每次复用多一次模型请求）。需要会话使用 Agent Template 预设',
       'card.use.title': '高阶使用记录',
       'card.use.empty': '还没有高阶调用记录',
       'card.use.row': '{template} → {member} · {time}',
@@ -225,6 +227,8 @@ window.__ModuleLoader__.load({
       'card.reuse.task': 'By task',
       'card.reuse.hint.role': 'With by-role reuse, the role\'s idle member takes the next task; a new member is created only when it is busy',
       'card.reuse.hint.task': 'With by-task reuse, every task gets a new member',
+      'card.compact': 'Compact history before reuse',
+      'card.compact.hint': 'The member\'s earlier conversation is summarized before it reads its next task (one extra model request per reuse). Needs the Agent Template preset in the session',
       'card.use.title': 'High-tier use',
       'card.use.empty': 'No high-tier dispatches yet',
       'card.use.row': '{template} → {member} · {time}',
@@ -1473,6 +1477,9 @@ window.__ModuleLoader__.load({
       const [reuseChoice, setReuseChoice] = React.useState(
         mode === 'edit' && REUSE_POLICIES.includes(template?.reuse) ? template.reuse : 'role',
       )
+      // Compact-on-reuse (ADR-0015): off unless a legacy-or-new record says
+      // otherwise; only an explicit stored `true` prefills the box.
+      const [compactChoice, setCompactChoice] = React.useState(mode === 'edit' && template?.compactOnReuse === true)
       const [saving, setSaving] = React.useState(false)
       const [outcome, setOutcome] = React.useState(null)
 
@@ -1519,6 +1526,7 @@ window.__ModuleLoader__.load({
             standardModel: modelRef,
             highTierModel: highRef,
             reuse: reuseChoice,
+            compactOnReuse: compactChoice,
           }))
           saved()
         } catch (error) {
@@ -1609,6 +1617,21 @@ window.__ModuleLoader__.load({
             className: 'agent-roster-hint',
             'data-agent-roster-reuse-hint': '',
           }, t(`card.reuse.hint.${reuseChoice}`))),
+        // A plain labelled checkbox: one boolean, so no host control is
+        // needed (SegmentedControl above is for the two-way choice).
+        h('section', { className: 'agent-roster-section', 'data-agent-roster-compact': '' },
+          h('label', { className: 'agent-roster-label', htmlFor: 'agent-roster-card-compact' },
+            h('input', {
+              id: 'agent-roster-card-compact',
+              type: 'checkbox',
+              checked: compactChoice,
+              disabled: saving,
+              onChange: (event) => setCompactChoice(event.target.checked),
+              'data-agent-roster-compact-input': '',
+            }),
+            ' ',
+            t('card.compact')),
+          h('p', { className: 'agent-roster-hint', 'data-agent-roster-compact-hint': '' }, t('card.compact.hint'))),
         outcome === null ? null : h('div', {
           className: 'agent-roster-banner agent-roster-banner-error',
           'data-agent-roster-card-form-error': '',

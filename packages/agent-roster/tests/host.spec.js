@@ -580,7 +580,7 @@ test('RoleTemplate.parse yields standardModel null for a null or absent defaultM
 })
 
 test('RoleTemplate.parse keeps a record already in the tier shape unchanged', () => {
-  const modern = { ...OLD_RECORD, description: '', cheapModel: { provider: 'acme', model: 'cheap' }, standardModel: { provider: 'acme', model: 'strong' }, highTierModel: null, reuse: 'role' }
+  const modern = { ...OLD_RECORD, description: '', cheapModel: { provider: 'acme', model: 'cheap' }, standardModel: { provider: 'acme', model: 'strong' }, highTierModel: null, reuse: 'role', compactOnReuse: false }
   assert.deepEqual(RoleTemplate.parse(modern), modern)
   // A record carrying both keys keeps its own standardModel; the legacy key is dropped.
   const both = { ...modern, defaultModel: { provider: 'acme', model: 'other' } }

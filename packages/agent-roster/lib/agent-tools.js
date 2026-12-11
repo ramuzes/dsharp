@@ -273,6 +273,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           tier: result.tier,
           fallback: result.fallback,
           reused: result.reused,
+          ...(result.compactOnReuse ? { compactOnReuse: true } : {}),
           // null = the child inherits the session route.
           model: result.model,
           ...(reason === undefined ? {} : { reason }),
@@ -301,6 +302,10 @@ export function registerRosterTools(scope, service, deps, options = {}) {
           enum: ['role', 'task'],
           description: 'What an idle member of this role is reused for: role (any task of this template, the default) or task (one task, then a new member per task). Omit to keep the stored value when updating.',
         },
+        compact_on_reuse: {
+          type: 'boolean',
+          description: 'Compact a reused member\'s earlier history into a summary before it reads its next task (one extra model request per reuse). Needs the Agent Template preset in the session; off by default. Omit to keep the stored value when updating.',
+        },
       },
       output: TEXT_OUTPUT,
       execute: async (args) => {
@@ -319,6 +324,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
             ...(args.standard_model === undefined ? {} : { standardModel: toModelRef(args.standard_model) }),
             ...(args.high_tier_model === undefined ? {} : { highTierModel: toModelRef(args.high_tier_model) }),
             ...(args.reuse === undefined ? {} : { reuse: args.reuse }),
+            ...(args.compact_on_reuse === undefined ? {} : { compactOnReuse: args.compact_on_reuse }),
           })
           return bounded({ id: saved.id, name: saved.name, updatedAt: saved.updatedAt })
         } catch (error) { return failure(error) }
@@ -328,7 +334,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
     // ---- list (prompt omitted) --------------------------------------------
     register(defineTool({
       name: 'roster_template_list',
-      description: "List the roster's role templates as { id, name, description, cheapModel, standardModel, highTierModel, reuse, updatedAt } — prompt is deliberately omitted to keep context light. Read-only.",
+      description: "List the roster's role templates as { id, name, description, cheapModel, standardModel, highTierModel, reuse, compactOnReuse, updatedAt } — prompt is deliberately omitted to keep context light. Read-only.",
       parameters: {},
       output: TEXT_OUTPUT,
       isConcurrencySafe: () => true,
@@ -343,6 +349,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
             standardModel: rec.standardModel,
             highTierModel: rec.highTierModel,
             reuse: rec.reuse,
+            compactOnReuse: rec.compactOnReuse,
             updatedAt: rec.updatedAt,
           })))
         } catch (error) { return failure(error) }
