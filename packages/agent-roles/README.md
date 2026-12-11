@@ -97,7 +97,7 @@ Live-host verification runbook (recorded evidence): `scripts/live-verify.md`.
 ## Install
 
 Plugins → **Add plugin** → point it at this package's local directory
-(`packages/agent-roster`). The bundle layer (`cordis.patch.yml`) mounts the
+(`packages/agent-roles`). The bundle layer (`cordis.patch.yml`) mounts the
 host half on one row (`agent-roster`) and declares the Agent Template
 preset; enabling the bundle starts it.
 
