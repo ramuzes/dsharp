@@ -2,7 +2,7 @@
 # script, not this file. Two declarations: the Host row, then the Agent
 # Template preset (the shipped `standard` preset restated from the installed
 # dsh, plus the package's preset entry inside its compaction group).
-# dsh-agent-roster 0.6.0.
+# dsh-agent-roster 0.6.1.
 # dsh-agent-roster bundle layer: one row mounting the Host half (apply()
 # scaffold — apply() writes its boot stages; the store, the agentRoster
 # template-CRUD remote, the roster_spawn tool and the authoring tools all

@@ -1,4 +1,4 @@
-# dsh-agent-roster
+# dsh-agent-roster — Agent Template
 
 A dsh plugin that keeps a **profile-wide roster of role templates** and turns
 it into one-click team building. A template is exactly what you would
@@ -76,7 +76,7 @@ lead's next turn, so there is no polling.
 Also included: the model-facing `roster_template_save` / `roster_template_list`
 authoring tools (the save is an upsert by exact name and takes
 `cheap_model`, `standard_model`, `high_tier_model` and `reuse`; the list
-returns the three models), and an **Agent roster** manager page in
+returns the three models), and an **Agent Template** manager page in
 Settings. The manager lists **roles**: each row shows the template's name,
 description and updated time — no model chips — with **Edit** and **Delete**
 icon buttons on the right (labelled for assistive technology). Delete opens a

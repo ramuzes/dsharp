@@ -106,7 +106,7 @@ window.__ModuleLoader__.load({
 
     const zh = {
       'command.label': '添加成员',
-      'command.description': '从角色花名册挑选模板，让 agent 创建团队成员',
+      'command.description': '从 Agent Template 挑选模板，让 agent 创建团队成员',
       'modal.title': '添加团队成员',
       'modal.close': '关闭',
       'templates.title': '角色模板',
@@ -114,7 +114,7 @@ window.__ModuleLoader__.load({
       'templates.unavailable': '花名册服务不可用：宿主插件未加载或版本过旧',
       'templates.error': '模板加载失败',
       'templates.empty': '还没有角色模板',
-      'templates.none': '还没有模板。请先到 设置 > Agent roster 新建一个角色模板。',
+      'templates.none': '还没有模板。请先到 设置 > Agent Template 新建一个角色模板。',
       'spawn.model.label': '成员模型',
       'spawn.model.inherit': '继承当前会话模型',
       'task.label': '本次任务（可选）',
@@ -123,8 +123,8 @@ window.__ModuleLoader__.load({
       'command.sending': '创建中…',
       'command.sent': '已提交创建成员「{name}」的请求，结果见会话中的命令记录',
       'command.failed': '创建失败',
-      'command.unmatched': '宿主没有 /roster 命令：请确认 Agent roster 插件已启用且为最新版本',
-      'command.noStage': '宿主侧插件过旧，不支持从弹窗创建成员；请更新并重新加载 Agent roster',
+      'command.unmatched': '宿主没有 /roster 命令：请确认 Agent Template 插件已启用且为最新版本',
+      'command.noStage': '宿主侧插件过旧，不支持从弹窗创建成员；请更新并重新加载 Agent Template',
       'command.unavailable': '会话命令通道不可用，无法创建成员',
       'model.effort.label': '推理力度（可选）',
       'model.effort.default': '模型默认',
@@ -134,7 +134,7 @@ window.__ModuleLoader__.load({
       'custom.description.placeholder': '一句话说明这个角色负责什么',
       'custom.prompt.label': '角色提示词',
       'custom.prompt.placeholder': '写给这位成员的完整常驻指令（职责边界与主要目标）',
-      'card.title': '角色花名册',
+      'card.title': 'Agent Template',
       'card.add': '新建角色模板',
       'card.edit': '编辑',
       'card.row.edit': '编辑 {name}',
@@ -170,7 +170,7 @@ window.__ModuleLoader__.load({
       'card.use.applied.inherit': '运行于会话模型',
       'card.use.fallback': '回落到标准模型',
       'card.use.failed': '读取使用记录失败',
-      'settings.nav': '角色花名册',
+      'settings.nav': 'Agent Template',
     }
     const en = {
       'command.label': 'Add member',
@@ -182,7 +182,7 @@ window.__ModuleLoader__.load({
       'templates.unavailable': 'Roster service unavailable: host plugin not loaded or too old',
       'templates.error': 'Template load failed',
       'templates.empty': 'No role templates yet',
-      'templates.none': 'No templates yet. Create one in Settings > Agent roster first.',
+      'templates.none': 'No templates yet. Create one in Settings > Agent Template first.',
       'spawn.model.label': 'Member model',
       'spawn.model.inherit': 'Inherit the session model',
       'task.label': 'Task for this member (optional)',
@@ -191,8 +191,8 @@ window.__ModuleLoader__.load({
       'command.sending': 'Creating…',
       'command.sent': 'Requested member «{name}»; the outcome appears in the command record of this conversation',
       'command.failed': 'Creation failed',
-      'command.unmatched': 'The host has no /roster command: make sure the Agent roster plugin is enabled and up to date',
-      'command.noStage': 'The host half is too old to create members from the dialog; update and reload Agent roster',
+      'command.unmatched': 'The host has no /roster command: make sure the Agent Template plugin is enabled and up to date',
+      'command.noStage': 'The host half is too old to create members from the dialog; update and reload Agent Template',
       'command.unavailable': 'The session command channel is unavailable; cannot create the member',
       'model.effort.label': 'Reasoning effort (optional)',
       'model.effort.default': 'Model default',
@@ -238,7 +238,7 @@ window.__ModuleLoader__.load({
       'card.use.applied.inherit': 'Ran on the session model',
       'card.use.fallback': 'fell back to the standard model',
       'card.use.failed': 'Could not read the use log',
-      'settings.nav': 'Agent roster',
+      'settings.nav': 'Agent Template',
     }
 
     /**
@@ -1715,7 +1715,7 @@ window.__ModuleLoader__.load({
 .agent-roster-button:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
 .agent-roster-button-confirm { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
 .agent-roster-button-confirm:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
-/* The Settings > Agent roster page (settings.section body). */
+/* The Settings > Agent Template page (settings.section body). */
 [data-agent-roster-settings] { display: flex; flex-direction: column; gap: 12px; color: var(--dsw-alias-label-primary); }
 /* The roster manager (Settings section part two). */
 [data-agent-roster-card] { display: flex; flex-direction: column; gap: 12px; color: var(--dsw-alias-label-primary); }
