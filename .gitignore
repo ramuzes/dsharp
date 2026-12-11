@@ -5,3 +5,6 @@ node_modules/
 .scratch/
 packages/*/pnpm-lock.yaml
 packages/*/pnpm-workspace.yaml
+.logs/
+.npm-cache/
+market/.plugin-market-cache/

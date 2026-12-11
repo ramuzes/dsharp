@@ -45,24 +45,31 @@ export function buildPostContent(text) {
 }
 
 /**
- * Send text through the fallback chain: markdown chunks go post(md)-first and
- * fall back to exactly one stripped plain-text send per chunk when the post
- * send is rejected. No retry follows the fallback: each chunk is delivered at
- * most once.
+ * Send text through the fallback chain: markdown chunks go post(md)-first
+ * and fall back to exactly one stripped plain-text send when the post send
+ * FAILS. The decision reads the send's RESULT (LarkClient resolves `false`
+ * when the REST call failed or Feishu refused); an `undefined` return — a
+ * client that does not report — counts as delivered. No retry follows the
+ * fallback: each chunk is delivered at most twice, once per form.
  * @param {{ sendText: Function, sendJson: Function }} client
+ * @returns {Promise<boolean>} true when every chunk was delivered in some form.
  */
 export async function formatAndSendText(client, chatId, text, { chunkLimit = 8000 } = {}) {
   const md = hasMarkdown(text)
   const chunks = chunkText(text, chunkLimit)
+  let delivered = true
   for (const chunk of chunks) {
     if (md) {
-      try { await client.sendJson(chatId, 'post', buildPostContent(chunk)); continue }
-      catch { /* fall through to stripped text */ }
-      await client.sendText(chatId, stripMarkdown(chunk))
+      const posted = await client.sendJson(chatId, 'post', buildPostContent(chunk))
+      if (posted !== false) continue
+      const sent = await client.sendText(chatId, stripMarkdown(chunk))
+      if (sent === false) delivered = false
     } else {
-      await client.sendText(chatId, chunk)
+      const sent = await client.sendText(chatId, chunk)
+      if (sent === false) delivered = false
     }
   }
+  return delivered
 }
 
 // --- interactive card JSON 1.0 helpers ---

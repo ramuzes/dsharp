@@ -43,15 +43,16 @@ test('formatAndSendText: plain text goes out as text chunks', async () => {
 test('formatAndSendText: markdown post failure yields a single stripped text fallback', async () => {
   const sent = []
   const postCalls = []
+  // Real strictness: LarkClient.sendJson never rejects — it CONTAINS the
+  // REST failure and resolves `false`. A fake that threw hid the fact that
+  // the old chain could never fall back.
   const client = {
-    sendText: async (c, t) => sent.push({ type: 'text', text: t }),
-    sendJson: async (c, msgType, content) => {
-      postCalls.push(content)
-      throw new Error('230025 content too large')
-    },
+    sendText: async (c, t) => { sent.push({ type: 'text', text: t }); return true },
+    sendJson: async (c, msgType, content) => { postCalls.push(content); return false },
   }
   const input = '# Title\nbody'
-  await formatAndSendText(client, 'oc_1', input, { chunkLimit: 8000 })
+  const delivered = await formatAndSendText(client, 'oc_1', input, { chunkLimit: 8000 })
+  assert.equal(delivered, true)
   // Exactly one delivery per chunk: the stripped plain-text fallback, no post retry.
   assert.equal(sent.length, 1)
   assert.equal(postCalls.length, 1)
@@ -63,10 +64,11 @@ test('formatAndSendText: multi-chunk markdown delivers each chunk once with per-
   const sent = []
   let failPost = true
   const client = {
-    sendText: async (c, t) => sent.push({ type: 'text', text: t }),
+    sendText: async (c, t) => { sent.push({ type: 'text', text: t }); return true },
     sendJson: async (c, msgType, content) => {
-      if (failPost) { failPost = false; throw new Error('transient') }
+      if (failPost) { failPost = false; return false }
       sent.push({ type: msgType, content })
+      return true
     },
   }
   const input = '# A\n' + 'x'.repeat(80) + '\n# B\n' + 'y'.repeat(80)
@@ -125,4 +127,24 @@ test('renderDiffBody renders hunk headers and prefixed lines from a WorkspaceFil
 test('renderDiffMessage wraps unified diff in a code block', () => {
   const msg = renderDiffMessage('a.js', '@@ -1 +1 @@\n-old\n+new')
   assert.match(JSON.stringify(msg), /```diff/)
+})
+
+test('formatAndSendText: a refused fallback is reported, never assumed delivered', async () => {
+  const client = { sendText: async () => false, sendJson: async () => false }
+  assert.equal(await formatAndSendText(client, 'oc_1', 'plain', {}), false, 'plain text refused → false')
+  assert.equal(await formatAndSendText(client, 'oc_1', '# md', {}), false, 'post and stripped text both refused → false')
+})
+
+test('LarkClient sends resolve false on a refused / failed REST call instead of rejecting', async () => {
+  const { LarkClient } = await import('../lib/lark-client.js')
+  const errors = []
+  const logger = { error: m => errors.push(m) }
+  const refused = new LarkClient({ logger, sendGapMs: 0, sdkClient: { im: { v1: { message: { create: async () => ({ code: 230025, msg: 'content too large' }) } } } } })
+  assert.equal(await refused.sendJson('oc_1', 'post', {}), false, 'Feishu code !== 0 → false')
+  const throwing = new LarkClient({ logger, sendGapMs: 0, sdkClient: { im: { v1: { message: { create: async () => { throw new Error('ECONNRESET') }, reply: async () => { throw new Error('ECONNRESET') } } } } } })
+  assert.equal(await throwing.sendText('oc_1', 'x'), false, 'transport error → contained, false')
+  assert.equal(await throwing.reply('om_1', 'text', {}), false)
+  assert.equal(errors.length, 3, 'every failure is logged, none is swallowed silently')
+  const ok = new LarkClient({ logger, sendGapMs: 0, sdkClient: { im: { v1: { message: { create: async () => ({ code: 0 }) } } } } })
+  assert.equal(await ok.sendText('oc_1', 'x'), true)
 })

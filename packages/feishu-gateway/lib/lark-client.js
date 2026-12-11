@@ -44,30 +44,44 @@ export class LarkClient {
     return next
   }
 
+  /**
+   * Run one send serialized per chat, with a small gap between sends.
+   * @returns {Promise<boolean>} true when the REST call resolved and Feishu
+   * accepted it (no `code`, or `code === 0`); false otherwise.
+   */
   async create(chatId, msgType, contentObj, uuid) {
     const idempotencyKey = uuid ?? nextUuid()
+    let ok = false
     await this.enqueue(chatId, async () => {
       if (this.sendGapMs > 0) await new Promise(r => setTimeout(r, this.sendGapMs))
-      await this.guarded(`create → ${String(chatId)}`, () => this.sdk.im.v1.message.create({
+      ok = await this.guarded(`create → ${String(chatId)}`, () => this.sdk.im.v1.message.create({
         params: { receive_id_type: 'chat_id' },
         data: { receive_id: chatId, msg_type: msgType, content: JSON.stringify(contentObj), uuid: idempotencyKey },
       }))
     })
+    return ok
   }
 
   /**
-   * HARDENING: a failed outbound REST call logs (console + status) instead
-   * of rejecting — the gateway must keep serving later messages, and no
-   * send error may propagate into host-owned call stacks.
+   * Containment + honest outcome. The call never rejects into host-owned
+   * stacks (the gateway keeps serving later messages), but the RESULT says
+   * whether the message went out. Callers that can fall back (the markdown →
+   * plain-text chain) and the outbound log decide on it. Swallowing the
+   * failure silently made the fallback chain dead code and the log report
+   * `sent` for a refused message.
+   * @returns {Promise<boolean>} whether Feishu accepted the send.
    */
   async guarded(label, run) {
     try {
       const response = await run()
       if (response?.code !== undefined && response.code !== 0) {
         this.logger?.error?.(`feishu-gateway: send ${label} refused: code ${String(response.code)} ${String(response.msg ?? '')}`)
+        return false
       }
+      return true
     } catch (error) {
       this.logger?.error?.(`feishu-gateway: send ${label} failed: ${String(error)}`)
+      return false
     }
   }
 
@@ -80,12 +94,14 @@ export class LarkClient {
   /** Reply to one message id. */
   async reply(messageId, msgType, contentObj, uuid) {
     const idempotencyKey = uuid ?? nextUuid()
+    let ok = false
     await this.enqueue(`reply:${messageId}`, async () => {
       if (this.sendGapMs > 0) await new Promise(r => setTimeout(r, this.sendGapMs))
-      await this.guarded(`reply → ${String(messageId)}`, () => this.sdk.im.v1.message.reply({
+      ok = await this.guarded(`reply → ${String(messageId)}`, () => this.sdk.im.v1.message.reply({
         path: { message_id: messageId },
         data: { msg_type: msgType, content: JSON.stringify(contentObj), uuid: idempotencyKey },
       }))
     })
+    return ok
   }
 }

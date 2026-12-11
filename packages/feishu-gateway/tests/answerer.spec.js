@@ -224,28 +224,31 @@ test('unknown action ids are ignored', async () => {
 })
 
 
-test('chatForAgent: a subagent approval routes to the chat bound to its root', () => {
+test('chatForAgent: a subagent approval routes to the chat bound to its root (durable parentSession chain)', () => {
   const router = { chatForSession: id => (id === 'lead' ? 'oc_1' : undefined) }
-  const lead = { session: { id: 'lead' } }
-  const mid = { session: { id: 'mid' } }
-  const leaf = { session: { id: 'leaf' } }
-  const agents = {
-    list: () => [lead, mid, leaf],
-    isOwnedBy: (id, owner) => (id === 'mid' && owner === lead) || (id === 'leaf' && owner === mid),
-  }
-  assert.equal(chatForAgent(leaf, router, agents), 'oc_1', 'two hops up the ownership chain reaches the bound lead')
+  // Real shapes: SessionHeader.parentSession names the parent; `agents.get(id)` is the live registry read.
+  const lead = { session: { id: 'lead', header: {} } }
+  const mid = { session: { id: 'mid', header: { parentSession: 'lead' } } }
+  const leaf = { session: { id: 'leaf', header: { parentSession: 'mid' } } }
+  const agents = { get: id => [lead, mid, leaf].find(a => a.session.id === id) }
+  assert.equal(chatForAgent(leaf, router, agents), 'oc_1', 'two hops up the ancestry chain reaches the bound lead')
   assert.equal(chatForAgent(mid, router, agents), 'oc_1')
   assert.equal(chatForAgent(lead, router, agents), 'oc_1', 'direct match short-circuits')
-  assert.equal(chatForAgent({ session: { id: 'other' } }, router, agents), undefined, 'unrelated agent stays unrouted')
+  assert.equal(chatForAgent({ session: { id: 'other', header: { parentSession: 'stranger' } } }, router, agents), undefined, 'unrelated agent stays unrouted')
   assert.equal(chatForAgent(undefined, router, agents), undefined)
   assert.equal(chatForAgent(leaf, router, undefined), undefined, 'no registry: no ancestry walk')
+  assert.equal(chatForAgent(leaf, router, { list: () => [lead, mid, leaf], isOwnedBy: () => true }), undefined, 'isOwnedBy no longer exists in dsh 0.2.3 and is not consulted')
+  // A cold (not live) ancestor ends the walk; a cyclic chain terminates.
+  assert.equal(chatForAgent({ session: { id: 'x', header: { parentSession: 'cold' } } }, router, agents), undefined)
+  const cyc = { get: id => ({ session: { id, header: { parentSession: id === 'a' ? 'b' : 'a' } } }) }
+  assert.equal(chatForAgent({ session: { id: 'a', header: { parentSession: 'b' } } }, router, cyc), undefined)
 })
 
 test('approvals raised by a subagent reach the bound chat through the ancestry resolver', async () => {
   const router = { chatForSession: id => (id === 'lead' ? 'oc_1' : undefined) }
-  const lead = { session: { id: 'lead' } }
-  const sub = { session: { id: 'sub' } }
-  const agents = { list: () => [lead, sub], isOwnedBy: (id, owner) => id === 'sub' && owner === lead }
+  const lead = { session: { id: 'lead', header: {} } }
+  const sub = { session: { id: 'sub', header: { parentSession: 'lead' } } }
+  const agents = { get: id => [lead, sub].find(a => a.session.id === id) }
   const sent = []
   let n = 0
   const answerer = new GatewayAnswerer({
@@ -261,67 +264,52 @@ test('approvals raised by a subagent reach the bound chat through the ancestry r
   assert.equal(await outcomePromise, 'rejected')
 })
 
-// OPEN ITEM (2026-11-21): skipped in this environment — the raw-cordis mount
-// this test depends on does not complete deterministically here (plugin apply
-// never runs within any flush budget; worked exactly once, never reproduced —
-// including unsandboxed and with root.start()). The test predates this
-// session broken, and the verification script it cites
-// (scripts/scope-propagation-test.mts) no longer exists. The PRODUCTION
-// semantics are separately verified: ctx.root requires inject (probe:
-// 'cannot get property "root" without inject' -> fixed via inject:['root']),
-// and a registered listener DOES receive scoped waterfalls when mounted.
-// Un-skip when the mount mystery is resolved; keep the inject + flush fixes.
-test.skip('REAL scoped waterfalls reach the answerer (the production miss regression)', async () => {
-  // The bug this pins: approval/request and user-questions/request dispatch
-  // as SCOPED waterfalls (scopeTarget(agent, agent)), and a {global: true}
-  // listener inside a plugin fiber is silently skipped. Fakes that call the
-  // handler directly can never catch this — so this test runs the REAL
-  // cordis + dsh-scope from the harness checkout, registers the answerer the
-  // way index.js does (inside a plugin fiber), and dispatches the way
-  // user-approval does (scoped waterfall from another fiber).
-  const { Context } = await import('/home/ramuz/deepseek-harness/vendor/cordis/lib/index.js')
-  const { scopeTarget } = await import('/home/ramuz/deepseek-harness/packages/core/scope/lib/index.js')
-
+// REGRESSION (2026-12-10 outage): runs the REAL cordis the host runs
+// (devDependency pinned to the host's build) + dsh-scope, mounts the
+// answerer the way index.js does (inside a plugin fiber, NO `root` inject —
+// nothing provides it), and dispatches the way user-approval does (scoped
+// waterfall from another fiber). `ctx.root` threw on the host's cordis and
+// aborted the boot effect; the fake-based suite could not see it.
+test('REAL cordis: attach() registers on the symbol-keyed root and receives a scoped waterfall', async () => {
+  const { Context } = await import('@deepseek-ai/cordis')
+  const scope = await import('/home/ramuz/deepseek-harness/packages/core/scope/lib/index.js').catch(() => undefined)
+  const scopeTarget = scope?.scopeTarget ?? ((base) => base)
   const root = new Context()
   const agent = { session: { id: 's1' }, status: 'idle' }
   const sent = []
   let n = 0
-  let detach = undefined
-  root.plugin({
+  let attachError
+  let answerer
+  await root.plugin({
     name: 'fake-gateway-fiber',
-    // Raw cordis guards ctx.root behind the fiber's inject set (production
-    // dsh seeds it for plugin fibers); declare it so attach's ctx.root ?? ctx
-    // path runs exactly as mounted in the host.
-    inject: ['root'],
     apply(ctx) {
-      const answerer = new GatewayAnswerer({
-        lark: { sendText: async () => {}, sendJson: async (c, mt, content) => sent.push(content) },
+      // Strictness the old fake lacked: there is no string `root` property.
+      assert.equal(Object.hasOwn(ctx, 'root'), false)
+      answerer = new GatewayAnswerer({
+        lark: { sendText: async () => true, sendJson: async (c, mt, content) => { sent.push(content); return true } },
         config: {}, logger: { debug: () => {}, warn: () => {} },
         makeActionId: () => `act_${++n}`,
         resolveChat: cand => (cand?.session?.id === 's1' ? 'oc_1' : undefined),
       })
-      detach = answerer.attach(ctx)
+      try { answerer.attach(ctx) } catch (error) { attachError = error }
     },
   })
-  root.plugin({
+  assert.equal(attachError, undefined, `attach must not throw on the host's cordis: ${attachError}`)
+  let outcome
+  // The dispatching fiber is NOT awaited: its waterfall parks on the
+  // answerer's round trip until the card is answered, so awaiting the plugin
+  // would await the click. The test settles through the card action instead.
+  void root.plugin({
     name: 'fake-user-approval-fiber',
     apply: (ctx) => {
-      const carrier = scopeTarget(agent, agent)
-      ctx.waterfall(carrier, 'approval/request', { agent, reason: 'rm -rf' }, () => 'unavailable')
-        .then(outcome => { outcomeViaWaterfall = outcome })
+      outcome = ctx.waterfall(scopeTarget(agent, agent), 'approval/request', { agent, reason: 'rm -rf' }, () => 'unavailable')
     },
   })
-  let outcomeViaWaterfall = undefined
-  // cordis schedules plugin mounts asynchronously: flush until the gateway
-  // fiber's registration actually landed, and ONLY THEN mount the dispatching
-  // fiber. A single setImmediate raced registration vs dispatch (the test's
-  // own timing defect, not a product regression — verified experimentally:
-  // with registration flushed first, the plugin-fiber listener receives the
-  // scoped waterfall).
-  for (let i = 0; i < 50 && detach === undefined; i++) await new Promise(r => setImmediate(r))
-  assert.notEqual(detach, undefined, 'gateway fiber must mount before dispatch')
-  await new Promise(r => setImmediate(r))
-  await new Promise(r => setImmediate(r))
-  assert.ok(sent.length === 1, `approval card sent through the REAL dispatch (sent=${sent.length})`)
-  detach?.()
+  for (let i = 0; i < 200 && sent.length === 0; i++) await new Promise(r => setImmediate(r))
+  assert.equal(sent.length, 1, `approval card sent through the REAL dispatch (sent=${sent.length})`)
+  assert.notEqual(outcome, undefined, 'the scoped waterfall reached the plugin-fiber listener')
+  // Answer through the card: the REAL dispatch then resolves to the outcome.
+  await answerer.handleCardAction({ kind: 'card-action', chatId: 'oc_1', value: { actionId: 'act_1', kind: 'approval', outcome: 'deny' } })
+  assert.equal(await outcome, 'rejected')
+  await root.fiber.dispose()
 })

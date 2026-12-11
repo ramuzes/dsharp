@@ -4,6 +4,7 @@
  * cards; everything else is delegated with next().
  */
 import { buildQuestionCard, buildApprovalCard } from './formatter.js'
+import { Context } from '@deepseek-ai/cordis'
 
 /**
  * Card outcome vocabulary the approval card emits (formatter values) mapped to
@@ -34,9 +35,11 @@ const MAX_PENDING = 200
  *
  * SUBAGENTS: an approval or question raised by a spawned agent carries that
  * agent's own session id, never the bound lead's. resolveChat therefore
- * receives the whole request agent and may walk the runtime ownership chain
- * (agents.list() + agents.isOwnedBy, core/agent/src/index.ts) up to the root
- * — a subagent's approval reaches the chat bound to its lead session.
+ * receives the whole request agent and may walk the DURABLE ancestry — the
+ * session header's `parentSession` (packages/core/session: SessionHeader) —
+ * up to the root: a subagent's approval reaches the chat bound to its lead
+ * session. (The former `agents.isOwnedBy` runtime walk no longer exists in
+ * dsh 0.2.3: the live `agents` service has no such member.)
  */
 function feishuChatOf(request, resolveChat) {
   const chatId = resolveChat?.(request.agent)
@@ -45,11 +48,12 @@ function feishuChatOf(request, resolveChat) {
 
 /**
  * Resolve the chat for one requesting agent: the bound Active Session itself,
- * else the nearest root/ancestor whose session is bound. The ownership walk
- * is bounded by the live-agent set (no cycles possible, seen-set guards anyway).
+ * else the nearest ancestor whose session is bound. Ancestry comes from each
+ * session's durable header (`parentSession`), resolved through the live
+ * registry; a seen-set guards against a malformed cyclic chain.
  * @param {any} agent - requesting Agent (has .session.id).
  * @param {{ chatForSession: (id: string) => string | undefined }} router - binding lookup.
- * @param {{ list: () => any[], isOwnedBy: (id: string, owner: any) => boolean } | undefined} agents - live registry.
+ * @param {{ get: (id: string) => any } | undefined} agents - live registry (read-only lookups).
  * @returns {string | undefined} chat id, or undefined when unbound.
  */
 export function chatForAgent(agent, router, agents) {
@@ -57,18 +61,16 @@ export function chatForAgent(agent, router, agents) {
   if (typeof sessionId !== 'string') return undefined
   const direct = router.chatForSession(sessionId)
   if (direct !== undefined) return direct
-  if (agents?.list === undefined || typeof agents.isOwnedBy !== 'function') return undefined
+  if (typeof agents?.get !== 'function') return undefined
   const seen = new Set()
-  let current = agent
-  while (current !== undefined && !seen.has(current.session?.id)) {
-    seen.add(current.session?.id)
-    const parent = agents.list().find(candidate => {
-      try { return agents.isOwnedBy(current.session.id, candidate) } catch { return false }
-    })
-    if (parent === undefined) return undefined
-    const chat = router.chatForSession(parent.session?.id)
+  let parentId = agent.session.header?.parentSession
+  while (typeof parentId === 'string' && parentId !== '' && !seen.has(parentId)) {
+    seen.add(parentId)
+    const chat = router.chatForSession(parentId)
     if (chat !== undefined) return chat
-    current = parent
+    // A cold ancestor is absent from the live registry: its own header is
+    // unknown, so the walk stops there.
+    parentId = agents.get(parentId)?.session?.header?.parentSession
   }
   return undefined
 }
@@ -94,17 +96,20 @@ export class GatewayAnswerer {
   /**
    * Register the two waterfall listeners; returns a disposer.
    *
-   * REGISTRATION MUST TARGET THE ROOT CONTEXT: both events are dispatched as
-   * SCOPED waterfalls (user-approval/user-questions pass
-   * scopeTarget(agent, agent)), and a scoped carrier never reaches listeners
-   * inside a plugin fiber — a {global: true} flag there is silently ignored
-   * (verified against vendor/cordis + dsh-scope in
-   * scripts/scope-propagation-test.mts; this exact miss is why approvals
-   * never reached the bound chat in production while unit fakes stayed
-   * green). Disposal stays owned by our fiber's effect.
+   * REGISTRATION TARGETS THE ROOT CONTEXT, taken through the SYMBOL key
+   * `ctx[Context.root]` (vendor/cordis/src/context.ts: "the application's
+   * root context, shared by every child context"). There is NO string
+   * property `ctx.root` in the host's cordis (4.2.0-alpha.3, dsh
+   * 0.2.3-alpha.4): reading it throws `cannot get property "root" without
+   * inject` — which aborted the whole boot effect and silenced approvals,
+   * questions AND replies (2026-12-10 outage; cordis 4.1.0 still had the
+   * string accessor, which is why the suite stayed green). Both events are
+   * scoped waterfalls (scopeTarget(agent, agent)); {global: true} bypasses
+   * the carrier filter (vendor/cordis/src/events.ts, _resolve). Disposal
+   * stays owned by our fiber's effect.
    */
   attach(ctx) {
-    const bus = ctx.root ?? ctx
+    const bus = ctx[Context.root] ?? ctx
     const offQuestion = bus.on('user-questions/request', (request, next) => this.handleUserQuestions(request, next), { global: true })
     const offApproval = bus.on('approval/request', (request, next) => this.handleApproval(request, next), { global: true })
     return () => { offQuestion(); offApproval() }

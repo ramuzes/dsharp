@@ -49,7 +49,10 @@ function makeCtx() {
     },
     workspaceChanges: {
       summary: sessionId => ({ turn: 1, cwd: '/tmp/demo', total: 3, added: 5, deleted: 1, files: [{ path: 'a.js', added: 4, deleted: 1 }, { path: 'b.md', added: 1, deleted: 0 }] }),
-      diff: async (sessionId, seq, index) => {
+      // Real signature: diff(sessionId, seq, index, signal) — the recorder
+      // does AbortSignal.any([signal, lifetime]); a missing signal throws.
+      diff: async (sessionId, seq, index, signal) => {
+        AbortSignal.any([signal, new AbortController().signal])
         diffCalls.push({ sessionId, seq, index })
         return {
           kind: 'text', path: 'a.js', display: 'a.js', before: true, after: true, coarse: false,
@@ -500,13 +503,20 @@ test('/doctor reports gateway state in chat', async () => {
   assert.match(report.text, /会话写锁\*\*：可用/)
 })
 
-test('status card shows the policy line from the session log', async () => {
+test('status card shows the policy line from the session log (readSession — listEvents records carry no data)', async () => {
   const ctx = makeCtx()
   const { driver, sent } = makeDriver(ctx)
-  ctx.sessionQuery.listEvents = async () => [
-    { type: 'sandbox/mode', data: { mode: 'workspace-write' } },
-    { type: 'approval/policy', data: { policy: 'ask' } },
-  ]
+  // Real shapes (session-query): readSession → { session, events: SessionEvent[] };
+  // listEvents → SessionEventRecord[] WITHOUT `data` (stubbed to prove it is not used).
+  ctx.sessionQuery.readSession = async () => ({
+    session: { id: 's1' },
+    events: [
+      { type: 'user/message', seq: 0, data: {} },
+      { type: 'sandbox/mode', seq: 1, data: { mode: 'workspace-write' } },
+      { type: 'approval/policy', seq: 2, data: { policy: 'ask' } },
+    ],
+  })
+  ctx.sessionQuery.listEvents = async () => { throw new Error('listEvents must not be used for event payloads') }
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_1', senderOpenId: 'ou_a', text: '/ws use demo' })
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_2', senderOpenId: 'ou_a', text: '/session new' })
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_3', senderOpenId: 'ou_a', text: '/status' })
@@ -525,13 +535,17 @@ test('sendStatus with a missing session never throws (host crash regression)', a
   assert.equal(typeof card.header.title.content, 'string')
 })
 
-test('bare /model renders ONE picker card from sessionController.modelCatalog', async () => {
+test('bare /model renders ONE picker card from ctx.modelController.catalog() (the host model catalog)', async () => {
   const ctx = makeCtx()
   const { driver, sent } = makeDriver(ctx)
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_1', senderOpenId: 'ou_a', text: '/ws use demo' })
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_2', senderOpenId: 'ou_a', text: '/session new' })
   let catalogCalls = 0
-  ctx.sessionController.modelCatalog = async () => {
+  // Real host surface (packages/api/settings-controller/src/models.ts): the
+  // catalog lives on `ctx.modelController` (Remote namespace `models`), an
+  // OPTIONAL service resolved by name. sessionController has no modelCatalog.
+  delete ctx.sessionController.modelCatalog
+  ctx.modelController = { catalog: async () => {
     catalogCalls++
     return {
       default: { provider: 'zai-coding-cn', model: 'glm-5.3' },
@@ -542,7 +556,7 @@ test('bare /model renders ONE picker card from sessionController.modelCatalog', 
       ],
       failures: [],
     }
-  }
+  } }
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_3', senderOpenId: 'ou_a', text: '/model' })
   assert.equal(catalogCalls, 1, 'one modelCatalog call — the same source the Web GUI reads')
   const cards = sent.filter(m => m.type === 'interactive').map(m => m.content).filter(c => JSON.stringify(c).includes('选择模型'))
@@ -593,6 +607,15 @@ test('model card action while a turn is running still selects (next-request sema
   assert.equal(JSON.stringify(sent).includes('/stop'), false)
 })
 
+test('/model reports a missing catalog service instead of throwing', async () => {
+  const ctx = makeCtx()
+  const { driver, sent } = makeDriver(ctx)
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_1', senderOpenId: 'ou_a', text: '/ws use demo' })
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_2', senderOpenId: 'ou_a', text: '/session new' })
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_3', senderOpenId: 'ou_a', text: '/model' })
+  assert.match(sent.at(-1).text, /模型目录不可用/)
+})
+
 test('diff card action threads seq and file index into workspaceChanges.diff', async () => {
   const ctx = makeCtx()
   const { driver, sent } = makeDriver(ctx)
@@ -629,4 +652,38 @@ test('diff of a binary or oversized file sends a friendly text instead of a fenc
   })
   assert.ok(sent.some(s => s.type === 'text' && /二进制/.test(s.text)))
   assert.equal(sent.some(s => s.type === 'post'), false)
+})
+
+test('an aborted turn never re-sends the previous turn\'s answer (turn-scoped assistant text)', async () => {
+  const ctx = makeCtx()
+  const { driver, sent } = makeDriver(ctx)
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_1', senderOpenId: 'ou_a', text: '/ws use demo' })
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_ses', senderOpenId: 'ou_a', text: '/session new' })
+  const binding = await driver.router.get('oc_1')
+  // Real surface: ownEvents() holds the durable events; assistant/message carries {turn, step, message}.
+  const session = {
+    id: binding.activeSessionId,
+    ownEvents: () => [
+      { type: 'user/message', seq: 0, data: { content: [] } },
+      { type: 'assistant/message', seq: 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'OLD ANSWER' }] } } },
+      { type: 'turn/end', seq: 2, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'user/message', seq: 3, data: { content: [] } },
+    ],
+    deriveMessages: () => [{ role: 'assistant', content: [{ type: 'text', text: 'OLD ANSWER' }] }],
+  }
+  await driver.onSessionEvent(session, { type: 'turn/end', seq: 4, data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  assert.equal(sent.filter(m => m.type === 'text').length, 0, `nothing is echoed for an aborted turn; sent ${JSON.stringify(sent)}`)
+  const base = session.ownEvents()
+  session.ownEvents = () => [...base, { type: 'assistant/message', seq: 5, data: { turn: 3, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'NEW ANSWER' }] } } }]
+  await driver.onSessionEvent(session, { type: 'turn/end', seq: 6, data: { turn: 3, reason: { kind: 'completed' } } })
+  assert.deepEqual(sent.filter(m => m.type === 'text').map(m => m.text), ['NEW ANSWER'])
+})
+
+test('clearAllWatchdogs drops every pending turn timer', () => {
+  const { driver } = makeDriver(makeCtx())
+  driver.config = { watchdogMs: 60_000 }
+  driver.armWatchdog('oc_1'); driver.armWatchdog('oc_2')
+  assert.equal(driver.watchdogs.size, 2)
+  driver.clearAllWatchdogs()
+  assert.equal(driver.watchdogs.size, 0)
 })

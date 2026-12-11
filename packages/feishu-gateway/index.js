@@ -9,6 +9,7 @@
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { Context } from '@deepseek-ai/cordis'
 import { Config as RowConfig } from './lib/config.js'
 import { LarkClient, readConfigString, readConfigNumber } from './lib/lark-client.js'
 import { startGatewayTransport } from './lib/transport.js'
@@ -16,6 +17,7 @@ import { BindingRouter } from './lib/router.js'
 import { GatewayDriver } from './lib/driver.js'
 import { GatewayAnswerer, chatForAgent } from './lib/answerer.js'
 import { createStatusWriter, createEventLog } from './lib/status.js'
+import { logOutbound, setOutboundLogErrorSink } from './lib/outbound-log.js'
 import { FeishuGatewayDiagnostics } from './lib/diagnostics.js'
 import { proxyUrlFor, createProxiedLarkHttpInstance, wsAgentFor } from './lib/proxy.js'
 
@@ -83,6 +85,12 @@ const bindingDomain = defineDomain({
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 function createDomainPersist(ctx) {
+  /** The opened domain handle; the CALLER must close it on fiber dispose —
+   * storage-domain does not tie the domain to any consumer fiber
+   * (packages/storage/storage-domain/src/index.ts:96). Skipping close kept the
+   * domain name reserved after unmount, so every later remount failed with
+   * DomainError 'already-open' (2026-12-10 remount incident). */
+  let opened
   let table = undefined
   return {
     async load() {
@@ -90,8 +98,8 @@ function createDomainPersist(ctx) {
       // ("cannot get property ... without inject"), so look it up by name.
       const storageDomain = ctx.get?.('storageDomain')
       if (storageDomain === undefined) return undefined
-      const domain = await storageDomain.open(bindingDomain)
-      table = domain.table('bindings')
+      opened = await storageDomain.open(bindingDomain)
+      table = opened.table('bindings')
       return [...table.keys?.() ?? []].flatMap(k => {
         const rec = table.get(k)
         return rec === undefined ? [] : [rec]
@@ -104,6 +112,13 @@ function createDomainPersist(ctx) {
         if (!live.has(key)) await table.delete?.(key)
       }
       for (const b of live.values()) await table.put(b.chatId, b)
+    },
+    /** Release the domain handle so the name can be opened again. Idempotent. */
+    async close() {
+      const domain = opened
+      opened = undefined
+      table = undefined
+      await domain?.close?.()
     },
   }
 }
@@ -143,6 +158,10 @@ export function apply(ctx, config) {
   // Staged status reporting: every boot stage lands in ~/.dsh/feishu-gateway-status.json
   // for scripts/doctor.mjs — info-level logs are easy to miss in the terminal.
   const status = createStatusWriter()
+  // Outbound-log write failures (e.g. EROFS/EACCES on the log path) must be
+  // visible: a silently missing diagnostics file reads as "listener never
+  // fired" and sends the investigation down the wrong path.
+  setOutboundLogErrorSink(failure => status.setExtra({ outboundLogError: failure }))
   status.write('waiting-services', { appId, appSecretEnv })
   status.setExtra({ appId: appId === '' ? null : appId, domain: resolved.domain })
 
@@ -179,7 +198,7 @@ export function apply(ctx, config) {
     const factory = diagnosticsFactory ?? ((ctx2, getState, probeFn) => new FeishuGatewayDiagnostics(ctx2, getState, probeFn))
     factory(ctx, () => status.snapshot(), probe)
   } catch (error) {
-    ctx.logger?.warn?.(`feishu-gateway: diagnostics service failed to register: ${String(error)}`)
+    reportError(ctx, `feishu-gateway: diagnostics service failed to register: ${String(error)}`)
   }
   // Inject ONLY what the driver consumes. `llm` was removed in the audit
   // pass: model listing goes through sessionController.modelCatalog, and a
@@ -200,7 +219,7 @@ export function apply(ctx, config) {
     }
     await boot(scope, { ...resolved, appSecret }, status).catch(e => {
       status.write('boot-failed', String(e))
-      ctx.logger?.warn?.(`feishu-gateway: boot failed: ${String(e)}`)
+      reportError(ctx, `feishu-gateway: boot failed: ${String(e)}`)
     })
   })
 }
@@ -229,8 +248,11 @@ async function boot(scope, resolved, status) {
   const makeActionId = () => `fg_${Date.now().toString(36)}_${++actionSeq}`
 
   status.write('boot-storage')
-  const router = new BindingRouter({ persist: createDomainPersist(scope) })
+  const persist = createDomainPersist(scope)
+  const router = new BindingRouter({ persist })
   await router.load()
+  // Own the domain handle: close it when this fiber disposes (remount safety).
+  scope.effect(() => () => { void persist.close() }, 'dsh-feishu-gateway: close binding domain')
 
   const answerer = new GatewayAnswerer({
     lark, config: resolved, makeActionId,
@@ -291,6 +313,55 @@ async function boot(scope, resolved, status) {
         status.setExtra({ inboundCount, lastEventAt: new Date().toISOString() })
       },
     }
+    const detachAnswerer = answerer.attach(scope)
+    let sessionEventCount = 0
+    // REGISTER ON THE ROOT BUS (same rule as GatewayAnswerer.attach — see
+    // lib/answerer.js): the root context is the SYMBOL-keyed
+    // `ctx[Context.root]` (vendor/cordis/src/context.ts). `ctx.root` does not
+    // exist in the host's cordis 4.2.0-alpha.3 and THROWS — on 2026-12-10
+    // that throw aborted this effect after the transport was already
+    // starting, so the gateway looked `connected` while this listener (and
+    // the answerer) were never registered. {global: true} bypasses the
+    // carrier filter (vendor/cordis/src/events.ts, _resolve).
+    const bus = scope[Context.root] ?? scope
+    // Liveness + reachability self-check, reported through the STATUS file
+    // (which the host demonstrably can write): proves this code path ran in
+    // the live host and names the bus the listener landed on.
+    let registeredHooks
+    try { registeredHooks = Object.keys(bus.events?._hooks ?? {}).filter(k => !k.startsWith('internal/')) } catch (error) { registeredHooks = `err:${String(error).slice(0, 120)}` }
+    status.setExtra({
+      sessionListenerBus: bus === scope ? 'scope' : 'root',
+      busIsScope: bus === scope,
+      busHookNames: registeredHooks,
+      listenerRegisteredAt: new Date().toISOString(),
+    })
+    logOutbound({ boundary: 'effect-reached', bus: bus === scope ? 'scope' : 'root' })
+    const offSessionEvents = bus.on('session/event', (session, event) => {
+      // The listener hears EVERY session of the host (all presets, all
+      // scopes, subagents). Only sessions bound to a chat are ours: filter
+      // BEFORE any telemetry, so unrelated traffic costs one Map scan and
+      // never a synchronous status-file write per host event.
+      if (router.chatForSession(session?.id) === undefined) return
+      if (event?.type !== 'turn/start' && event?.type !== 'turn/end') return
+      // RECEIPT boundary for the outbound path: proves THIS listener fired
+      // (see lib/outbound-log.js — the 2026-12-10 investigation needed to
+      // distinguish "listener missed" from "handler dropped").
+      sessionEventCount += 1
+      status.setExtra({ sessionEventCount, lastSessionEventAt: new Date().toISOString() })
+      logOutbound({ boundary: 'listener', sessionId: session?.id, eventType: event?.type, count: sessionEventCount })
+      // Contains both sync throws and async rejections of the listener.
+      safely(scope, 'session event', () => driver.onSessionEvent(session, event))()
+    }, { global: true })
+    // TRANSPORT STARTS LAST, and is owned even before it resolves. Every
+    // earlier version scheduled the start FIRST: when a later line of this
+    // effect threw (the `ctx.root` throw) the fiber rolled back without a
+    // transport disposer, yet the scheduled microtask still connected — a
+    // ZOMBIE WebSocket that kept its handlers on a disposed fiber. On
+    // 2026-12-11 such a zombie received `/status`, touched `ctx.agents` in
+    // its inactive context, and the error escaping `safely()`'s own logger
+    // call became `dsh: fatal load failure` (host process killed).
+    let disposed = false
+    const stopTransportNow = () => { try { stopTransport?.() } catch { /* best effort */ } }
     Promise.resolve().then(() => startGatewayTransport({
       config: { ...resolved, agent: wsAgent, httpInstance },
       handlers: {
@@ -316,45 +387,65 @@ async function boot(scope, resolved, status) {
       // SDK error-level log lines (the only signal in the silent-failure mode).
       onWsError: (text) => status.setExtra({ lastWsError: text, lastWsErrorAt: new Date().toISOString() }),
     })).then(
-      stop => { stopTransport = stop },
+      // Dispose may land while the SDK is still connecting: stop it the
+      // moment the start resolves (handlers drop, socket closes).
+      stop => { stopTransport = stop; if (disposed) stopTransportNow() },
       error => {
         status.write('boot-failed', `transport: ${String(error)}`)
-        scope.logger?.error?.(`feishu-gateway: transport failed to start: ${String(error)}`)
+        reportError(scope, `feishu-gateway: transport failed to start: ${String(error)}`)
       },
     )
-    const detachAnswerer = answerer.attach(scope)
-    const offSessionEvents = scope.on('session/event', (session, event) => {
-      // Contains both sync throws and async rejections of the listener.
-      safely(scope, 'session event', () => driver.onSessionEvent(session, event))()
-    }, { global: true })
     status.write('transport-started', { appId: resolved.appId })
     return () => {
+      disposed = true
       clearWatchdog()
       status.write('stopped')
       offSessionEvents(); detachAnswerer()
-      try { stopTransport?.() } catch (error) { scope.logger?.warn?.(`feishu-gateway: transport stop failed: ${String(error)}`) }
+      driver.clearAllWatchdogs()
+      stopTransportNow()
     }
   }, 'dsh-feishu-gateway: transport + answerer + session events')
 }
 
 /**
+ * Log through the scope's logger WITHOUT letting the log call throw. On an
+ * inactive (disposed) fiber every service read throws —
+ * `cannot get required service "agents" in inactive context` — so a
+ * `scope.logger.error(...)` INSIDE an error handler rejects the very promise
+ * that was supposed to contain the failure: an unhandled rejection, which
+ * dsh treats as fatal (`dsh: fatal load failure`, 2026-12-11). Falls back to
+ * the console, which has no context.
+ * @param {any} scope - owning cordis scope (may be inactive).
+ * @param {string} message - the formatted line.
+ */
+function reportError(scope, message) {
+  try {
+    const logger = scope?.logger
+    if (typeof logger?.error === 'function') { logger.error(message); return }
+  } catch { /* inactive context: fall through to the console */ }
+  try { console.error(message) } catch { /* nothing left to do */ }
+}
+
+/**
  * Containment wrapper for every plugin entry point: the returned function
  * never throws synchronously and never returns a rejected promise — failures
- * land in the host log. The gateway is a guest in the host process; no
- * plugin bug may take dsh down.
+ * land in the host log (or the console when the context is gone). The
+ * gateway is a guest in the host process; no plugin bug may take dsh down.
  * @param {any} scope - owning cordis scope, for its logger.
  * @param {string} what - human label for the log line.
  * @param {(arg: any) => any} run - the guarded operation.
  */
-function safely(scope, what, run) {
+export function safely(scope, what, run) {
+  const line = (error) => `feishu-gateway: ${what} failed: ${String(error)}`
   return (arg) => {
+    let returned
     try {
-      return Promise.resolve(run(arg)).catch(error => {
-        scope.logger?.error?.(`feishu-gateway: ${what} failed: ${String(error)}`)
-      })
+      returned = run(arg)
     } catch (error) {
-      scope.logger?.error?.(`feishu-gateway: ${what} failed: ${String(error)}`)
+      reportError(scope, line(error))
       return undefined
     }
+    // Contains async rejections too. The catch handler itself resolves.
+    return Promise.resolve(returned).catch(error => { reportError(scope, line(error)) })
   }
 }

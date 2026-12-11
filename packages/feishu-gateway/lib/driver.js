@@ -26,7 +26,8 @@
  * - ctx.sessionTitle.get(session) → { title } snapshot
  *   (packages/session/session-title/src/index.ts)
  * - ctx.workspaceChanges.summary(sessionId, seq) /
- *   .diff(sessionId, seq, index) (packages/deliverables/workspace-changes/src/types.ts)
+ *   .diff(sessionId, seq, index, signal) (deliverables/workspace-changes/src/types.ts;
+ *   the signal is required)
  */
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -35,25 +36,45 @@ import { open as openFile, readdir } from 'node:fs/promises'
 import { parseCommand, guardDecision, translateGuardError, HELP_TEXT } from './commands.js'
 import { formatAndSendText, buildStatusCard, renderChangesCard, renderDiffMessage, renderDiffBody, buildPostContent } from './formatter.js'
 import { readStatus, readEvents } from './status.js'
+import { logOutbound } from './outbound-log.js'
+
+/** Text blocks of one assistant message, joined. */
+function assistantTextOf(message) {
+  return (message?.content ?? [])
+    .filter(block => block?.type === 'text')
+    .map(block => block.text)
+    .join('')
+}
 
 /**
- * The final assistant text of a turn, read from the REAL session surface:
- * deriveMessages() returns the model-visible Message[] in order, so the last
- * assistant message's text blocks are the turn's answer. `event` (turn/end)
- * carries only { turn, reason } — no message payload — so the session is the
- * source. Graceful '' when the surface is unavailable or holds no assistant
- * message.
+ * The final assistant text of ONE turn, read from the REAL session surface.
+ * Primary source: the session's own durable events — the last
+ * `assistant/message` whose `data.turn` is the ended turn (the event carries
+ * `{ turn, step, message }`, packages/core/session types.ts
+ * SessionEventMap). Scoping by turn matters: `deriveMessages()` returns the
+ * whole model-visible history, so a turn that ended without text (aborted
+ * by /stop, interrupted, blocked) would otherwise re-send the PREVIOUS
+ * turn's answer. Fallback (sessions without `ownEvents()`, older fakes):
+ * last assistant message of `deriveMessages()`. Graceful '' when the
+ * surface is unavailable or the turn holds no text.
  */
-export function lastAssistantText(session, _event) {
+export function lastAssistantText(session, event) {
+  const turn = event?.data?.turn
+  if (typeof turn === 'number' && typeof session?.ownEvents === 'function') {
+    const events = session.ownEvents()
+    if (Array.isArray(events)) {
+      for (let i = events.length - 1; i >= 0; i--) {
+        const record = events[i]
+        if (record?.type !== 'assistant/message' || record.data?.turn !== turn) continue
+        return assistantTextOf(record.data.message)
+      }
+      return ''
+    }
+  }
   const messages = typeof session?.deriveMessages === 'function' ? session.deriveMessages() : undefined
   if (!Array.isArray(messages)) return ''
   for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]
-    if (message?.role !== 'assistant') continue
-    return (message.content ?? [])
-      .filter(block => block?.type === 'text')
-      .map(block => block.text)
-      .join('')
+    if (messages[i]?.role === 'assistant') return assistantTextOf(messages[i])
   }
   return ''
 }
@@ -320,11 +341,15 @@ export class GatewayDriver {
     const binding = await this.router.get(chatId)
     if (binding === undefined) return void this.lark.sendText(chatId, '先 /ws use 绑定一个工作区。')
     if (cmd.args.length === 0) {
-      // Host Remote modelCatalog(): the same source the Web GUI's model
-      // picker reads (provider groups + deployment default) — replaces the
-      // per-provider listProviders/listModels fan-out that split the picker
-      // across several separate chat messages.
-      const catalog = await this.ctx.sessionController.modelCatalog()
+      // Host model catalog: `ctx.modelController.catalog()` — the same
+      // Remote the Web GUI's picker reads (`remote.models.catalog()`,
+      // packages/api/settings-controller/src/models.ts: "Host model catalog
+      // and default-selection commands"). `sessionController` has NO
+      // modelCatalog member in dsh 0.2.3 (the old call threw TypeError).
+      // Optional service, resolved by name like every other optional one.
+      const modelController = this.ctx.get?.('modelController')
+      if (typeof modelController?.catalog !== 'function') return void this.lark.sendText(chatId, '模型目录不可用（宿主未提供 modelController）。')
+      const catalog = await modelController.catalog()
       // ONE card, provider-grouped: each group renders as its label (note)
       // immediately followed by THAT group's button rows — buttons are
       // chunked per group, never flattened across groups (the flattening
@@ -375,7 +400,10 @@ export class GatewayDriver {
         if (sessionId === undefined) return void this.lark.sendText(chatId, '当前没有活动会话。')
         // Real host surface: diff(sessionId, seq, index) — the card carried the
         // workspace/changes event seq and the file's index in the summary.
-        const result = await this.ctx.workspaceChanges.diff(sessionId, value.seq ?? 0, value.index ?? 0)
+        // The signal is REQUIRED: the recorder combines it
+        // (AbortSignal.any([signal, lifetime]) — deliverables/workspace-changes
+        // recorder.ts); omitting it threw on every diff-button press.
+        const result = await this.ctx.workspaceChanges.diff(sessionId, value.seq ?? 0, value.index ?? 0, new AbortController().signal)
         if (result?.kind === 'binary') return void this.lark.sendText(chatId, `「${value.path}」是二进制文件，无法展示文本 diff。`)
         if (result?.kind === 'oversized') return void this.lark.sendText(chatId, `「${value.path}」过大，diff 已省略。`)
         return void this.lark.sendJson(chatId, 'post', renderDiffMessage(value.path, renderDiffBody(result)))
@@ -409,8 +437,13 @@ export class GatewayDriver {
   // --- session events ---
 
   async onSessionEvent(session, event) {
+    // OUTBOUND TELEMETRY: receipt boundary — proves the listener fired at all.
+    logOutbound({ boundary: 'onSessionEvent', sessionId: session?.id, eventType: event?.type, chatMatchPending: true })
     const binding = [...await this.allBindings()].find(b => b.activeSessionId === session.id)
-    if (binding === undefined) return
+    if (binding === undefined) {
+      logOutbound({ boundary: 'onSessionEvent', sessionId: session?.id, eventType: event?.type, outcome: 'no-binding', activeIds: [...await this.allBindings()].map(b => b.activeSessionId) })
+      return
+    }
     if (event.type === 'turn/start') {
       this.armWatchdog(binding.chatId)
       return
@@ -421,13 +454,46 @@ export class GatewayDriver {
     // tool activity and reasoning stay in the web UI, errors do not.
     const reason = event.data?.reason ?? event.reason
     if (reason?.kind === 'error') {
-      await this.lark.sendText(binding.chatId, `⚠️ 本轮失败：${String(reason.error?.message ?? JSON.stringify(reason)).slice(0, 400)}`)
+      // LarkClient.sendText resolves to false when the REST call failed or
+      // Feishu refused (code !== 0): the outcome is read from the RESULT,
+      // never assumed.
+      const noticeOk = await this.lark.sendText(binding.chatId, `⚠️ 本轮失败：${String(reason.error?.message ?? JSON.stringify(reason)).slice(0, 400)}`)
+      logOutbound({ boundary: 'send', sessionId: session.id, chatId: binding.chatId, kind: 'error-notice', outcome: noticeOk === false ? 'failed' : 'sent' })
     }
-    const text = lastAssistantText(session, event)
-    if (text !== '') await formatAndSendText(this.lark, binding.chatId, text, { chunkLimit: this.config.messageChunkLimit })
-    const summary = this.ctx.workspaceChanges.summary?.(session.id, event.seq)
+    // Only turns that produced (possibly partial) model output are echoed.
+    // An aborted (/stop, cancel), interrupted, blocked or forked turn owes
+    // the chat nothing: its text is either absent or not the answer.
+    const echoable = reason?.kind === undefined || reason.kind === 'completed' || reason.kind === 'max-tokens' || reason.kind === 'error'
+    let text = ''
+    try {
+      text = lastAssistantText(session, event)
+    } catch (error) {
+      logOutbound({ boundary: 'derive', sessionId: session.id, chatId: binding.chatId, outcome: 'derive-threw', error: String(error).slice(0, 300) })
+    }
+    logOutbound({ boundary: 'derive', sessionId: session.id, chatId: binding.chatId, turn: event?.data?.turn ?? event?.turn, reason: reason?.kind, textLength: text.length })
+    if (text !== '' && echoable) {
+      try {
+        const delivered = await formatAndSendText(this.lark, binding.chatId, text, { chunkLimit: this.config.messageChunkLimit })
+        logOutbound({ boundary: 'send', sessionId: session.id, chatId: binding.chatId, kind: 'assistant-text', outcome: delivered ? 'sent' : 'failed', textLength: text.length })
+      } catch (error) {
+        logOutbound({ boundary: 'send', sessionId: session.id, chatId: binding.chatId, kind: 'assistant-text', outcome: 'failed', textLength: text.length, error: String(error).slice(0, 300) })
+        throw error
+      }
+    }
+    let summary
+    try {
+      summary = this.ctx.workspaceChanges.summary?.(session.id, event.seq)
+    } catch (error) {
+      logOutbound({ boundary: 'summary', sessionId: session.id, chatId: binding.chatId, outcome: 'summary-threw', error: String(error).slice(0, 300) })
+    }
     if (summary !== undefined && summary.files?.length > 0) {
-      await this.lark.sendJson(binding.chatId, 'interactive', renderChangesCard(summary, () => this.makeActionId(), event.seq))
+      try {
+        const cardOk = await this.lark.sendJson(binding.chatId, 'interactive', renderChangesCard(summary, () => this.makeActionId(), event.seq))
+        logOutbound({ boundary: 'send', sessionId: session.id, chatId: binding.chatId, kind: 'changes-card', outcome: cardOk === false ? 'failed' : 'sent', files: summary.files.length })
+      } catch (error) {
+        logOutbound({ boundary: 'send', sessionId: session.id, chatId: binding.chatId, kind: 'changes-card', outcome: 'failed', error: String(error).slice(0, 300) })
+        throw error
+      }
     }
   }
 
@@ -573,6 +639,14 @@ export class GatewayDriver {
     if (timer !== undefined) { clearTimeout(timer); this.watchdogs.delete(chatId) }
   }
 
+  /** Drop every pending turn watchdog — called when the owning fiber
+   * disposes, so an unmounted driver can never post a stale "still running"
+   * notice from a timer the host no longer owns. */
+  clearAllWatchdogs() {
+    for (const timer of this.watchdogs.values()) clearTimeout(timer)
+    this.watchdogs.clear()
+  }
+
   /**
    * Latest folded title snapshot, or undefined. Optional service by name
    * (property access throws without inject), and the service itself throws
@@ -650,20 +724,22 @@ export class GatewayDriver {
 
   /**
    * The session's sandbox + approval policy, read from its durable log's
-   * setup events (public surface: sessionQuery.listEvents). Undefined when
-   * the session or the events are unavailable — the card just omits the line.
+   * setup events. Source: `sessionQuery.readSession(id)` — the complete raw
+   * event log (packages/session-query). `listEvents()` is NOT usable here:
+   * it returns lightweight `SessionEventRecord`s (id, seq, type, time,
+   * surface) with NO `data`, so the policy fields were never found and the
+   * status line silently never rendered. Undefined when the session or its
+   * events are unavailable — the card just omits the line.
    */
   async sessionPolicy(sessionId) {
     if (sessionId === undefined) return undefined
     try {
-      const events = await this.ctx.sessionQuery.listEvents(sessionId)
+      const events = (await this.ctx.sessionQuery.readSession(sessionId))?.events ?? []
       let sandbox
       let approval
       for (const record of events) {
-        const type = record?.type ?? record?.event?.type
-        const data = record?.data ?? record?.event?.data ?? {}
-        if (type === 'sandbox/mode') sandbox = data.mode
-        if (type === 'approval/policy') approval = data.policy
+        if (record?.type === 'sandbox/mode') sandbox = record.data?.mode
+        if (record?.type === 'approval/policy') approval = record.data?.policy
       }
       if (sandbox === undefined && approval === undefined) return undefined
       return `沙箱 ${String(sandbox ?? '?')} · 审批 ${String(approval ?? '?')}`

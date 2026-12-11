@@ -12,6 +12,7 @@ process.env.FEISHU_GATEWAY_STATUS_FILE = join(scratch, 'status.json')
 process.env.FEISHU_GATEWAY_EVENT_LOG = join(scratch, 'events.json')
 
 import { apply } from '../index.js'
+import { Context } from '@deepseek-ai/cordis'
 import { statusFile } from '../lib/status.js'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -164,4 +165,167 @@ test('README covers install, config, and the Feishu console checklist', () => {
   for (const needle of ['im.message.receive_v1', 'card.action.trigger', '长连接', 'FEISHU_APP_SECRET', '/ws use']) {
     assert.ok(readme.includes(needle), `README missing: ${needle}`)
   }
+})
+
+test('fiber dispose closes the binding domain (already-open remount regression)', async () => {
+  // storage-domain contract: the CALLER owns the Domain handle and closes it
+  // via its effect disposer (packages/storage/storage-domain/src/index.ts:96).
+  // The 0.1.4 remount hit DomainError 'already-open' because nothing closed it.
+  const opened = []
+  const closed = []
+  const base = makeCtx({ secret: 'sec' })
+  const domain = {
+    table: () => ({ keys: () => [], get: () => undefined, put: async () => {}, delete: async () => {} }),
+    close: async () => { closed.push('feishu_gateway_bindings') },
+  }
+  base.get = name => (name === 'storageDomain'
+    ? { open: async spec => { opened.push(spec.name); return domain } }
+    : base[name])
+  // Capture the disposer each effect registers (cordis effect(fn) → fn() may
+  // return the dispose function).
+  const disposers = []
+  const originalEffect = base.effect
+  base.effect = (fn, label) => { const d = fn(); if (typeof d === 'function') disposers.push({ d, label }); return d }
+  base.registered.effects = []
+  const { setSdkForTests } = await import('../index.js')
+  setSdkForTests({
+    Client: class { constructor() { this.im = { v1: { message: { async create() {}, async reply() {} } } } } },
+    WSClient: class { async start() {} },
+    EventDispatcher: class { constructor() {} register(map) { return map } },
+    LoggerLevel: { info: 'info' },
+  })
+  apply(base, { appId: 'cli_x', appSecretEnv: 'FEISHU_APP_SECRET', domain: 'https://open.feishu.cn', commandPrefix: '/', messageChunkLimit: 8000 })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(opened, ['feishu_gateway_bindings'], 'boot opens the binding domain exactly once')
+  assert.equal(closed.length, 0, 'domain stays open while the fiber lives')
+  // Dispose every effect the boot registered — the domain close MUST run.
+  for (const { d } of disposers) await d()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(closed, ['feishu_gateway_bindings'], 'fiber dispose closes the domain so a remount can reopen it')
+})
+
+test('session/event listener registers on the ROOT bus, not the plugin scope (outbound incident regression)', async () => {
+  // The session store dispatches `session/event` through its own context's
+  // registry with a dsh-scope carrier; a listener left on the plugin fiber
+  // scope was never reached in production (agent results never reached the
+  // chat). Same rule as GatewayAnswerer.attach: register on ctx.root.
+  const rootBus = { on(name) { rootBus.names.push(name); return () => {} }, names: [] }
+  const scopeBus = { on(name) { scopeBus.names.push(name); return () => {} }, names: [] }
+  const base = makeCtx({ secret: 'sec' })
+  // Strictness: the root is reachable ONLY through the symbol key
+  // `ctx[Context.root]` (vendor/cordis/src/context.ts). There is no string
+  // `root` property — the fake must not offer one, or it hides the throw.
+  // makeCtx's inject hands out `ctx` itself, so model the scope/root split
+  // through a dedicated scope object.
+  base.inject = (deps, fn) => { base.registered.injects.push(deps); scopeBus[Context.root] = rootBus; Object.assign(scopeBus, { effect: base.effect, logger: base.logger, get: base.get, credentials: base.credentials, on: scopeBus.on }); fn(scopeBus); return () => {} }
+  const { setSdkForTests } = await import('../index.js')
+  setSdkForTests({
+    Client: class { constructor() { this.im = { v1: { message: { async create() {}, async reply() {} } } } } },
+    WSClient: class { async start() {} },
+    EventDispatcher: class { constructor() {} register(map) { return map } },
+    LoggerLevel: { info: 'info' },
+  })
+  apply(base, { appId: 'cli_x', appSecretEnv: 'FEISHU_APP_SECRET', domain: 'https://open.feishu.cn', commandPrefix: '/', messageChunkLimit: 8000 })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(rootBus.names.includes('session/event'), `session/event must be registered on the root bus; root got ${JSON.stringify(rootBus.names)}`)
+  assert.ok(!scopeBus.names.includes('session/event'), `session/event must NOT be left on the plugin scope; scope got ${JSON.stringify(scopeBus.names)}`)
+})
+
+/** Minimal fake SDK; `ws` receives the WSClient behaviour under test. */
+function fakeSdk(ws) {
+  return {
+    Client: class { constructor() { this.im = { v1: { message: { async create() {}, async reply() {} } } } } },
+    WSClient: ws,
+    EventDispatcher: class { constructor() {} register(map) { return map } },
+    LoggerLevel: { info: 'info' },
+  }
+}
+
+function bootCtx() {
+  // Effect double that KEEPS the disposers, so a test can dispose the boot
+  // effect the way a fiber unload does.
+  const base = makeCtx({ secret: 'sec' })
+  base.registered.disposers = []
+  base.effect = (fn) => { const d = fn(); base.registered.disposers.push(d); return d ?? (() => {}) }
+  return base
+}
+
+test('the transport starts LAST: every listener is already registered when the SDK connects', async () => {
+  const ctx = bootCtx()
+  const order = []
+  const baseOn = ctx.on
+  ctx.on = (name, ...rest) => { order.push(`on:${name}`); return baseOn(name, ...rest) }
+  const { setSdkForTests } = await import('../index.js')
+  setSdkForTests(fakeSdk(class { async start() { order.push('ws:start') } }))
+  apply(ctx, { appId: 'cli_x', appSecretEnv: 'FEISHU_APP_SECRET', domain: 'https://open.feishu.cn', commandPrefix: '/', messageChunkLimit: 8000 })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(order.at(-1), 'ws:start', `transport start must come after the registrations; got ${order.join(', ')}`)
+  assert.ok(order.indexOf('on:session/event') < order.indexOf('ws:start'))
+})
+
+test('disposing the boot effect while the SDK is still connecting stops the transport once it resolves (no zombie socket)', async () => {
+  const ctx = bootCtx()
+  const closed = []
+  let finishStart
+  const { setSdkForTests } = await import('../index.js')
+  setSdkForTests(fakeSdk(class {
+    async start() { await new Promise(resolve => { finishStart = resolve }) }
+    close(options) { closed.push(options) }
+  }))
+  apply(ctx, { appId: 'cli_x', appSecretEnv: 'FEISHU_APP_SECRET', domain: 'https://open.feishu.cn', commandPrefix: '/', messageChunkLimit: 8000 })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(typeof finishStart, 'function', 'the SDK is mid-connect')
+  // Fiber unload / remount BEFORE the connection came up.
+  for (const d of ctx.registered.disposers) await d?.()
+  assert.deepEqual(closed, [], 'nothing to close yet — the start has not resolved')
+  finishStart()
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(closed, [{ force: true }], 'the late-resolving transport is stopped immediately (2026-12-11 zombie-socket regression)')
+})
+
+test('disposing after the connection is up closes the socket exactly once', async () => {
+  const ctx = bootCtx()
+  const closed = []
+  const { setSdkForTests } = await import('../index.js')
+  setSdkForTests(fakeSdk(class { async start() {} close(options) { closed.push(options) } }))
+  apply(ctx, { appId: 'cli_x', appSecretEnv: 'FEISHU_APP_SECRET', domain: 'https://open.feishu.cn', commandPrefix: '/', messageChunkLimit: 8000 })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  for (const d of ctx.registered.disposers) await d?.()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(closed, [{ force: true }])
+})
+
+test('safely() contains failures even on an INACTIVE context whose logger itself throws (fatal load failure regression)', async () => {
+  const { safely } = await import('../index.js')
+  // A disposed fiber: EVERY service read throws (cordis reflect.ts:
+  // "cannot get required service … in inactive context") — including the
+  // logger the old error handler reached for.
+  const inactive = Object.defineProperty({}, 'logger', { get() { throw new Error('cannot get required service "logger" in inactive context') } })
+  const printed = []
+  const original = console.error
+  console.error = line => printed.push(line)
+  try {
+    const boom = new Error('cannot get required service "agents" in inactive context')
+    const syncGuard = safely(inactive, 'message', () => { throw boom })
+    assert.equal(syncGuard({}), undefined, 'sync throw contained')
+    const asyncGuard = safely(inactive, 'message', async () => { throw boom })
+    await asyncGuard({}) // must resolve, never reject
+    const okGuard = safely(inactive, 'message', async n => n + 1)
+    assert.equal(await okGuard(41), 42, 'results pass through untouched')
+  } finally {
+    console.error = original
+  }
+  assert.equal(printed.length, 2, `each contained failure is still reported on the console; got ${JSON.stringify(printed)}`)
+  assert.match(printed[0], /message failed: .*inactive context/)
+  // And with a healthy logger the host log is used, not the console.
+  const lines = []
+  const healthy = { logger: { error: line => lines.push(line) } }
+  await safely(healthy, 'message', async () => { throw new Error('x') })({})
+  assert.equal(lines.length, 1)
 })
