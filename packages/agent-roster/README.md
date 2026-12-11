@@ -1,4 +1,4 @@
-# dsh-agent-roster — Agent Template
+# dsh-agent-roles — Agent Template
 
 A dsh plugin that keeps a **profile-wide roster of role templates** and turns
 it into one-click team building. A template is exactly what you would
@@ -8,13 +8,13 @@ tiers — an optional cheap model, a standard model (the default; "inherit the
 session model" is a legal value), and an optional high-tier model — and a
 reuse policy. From the composer's "+" menu you pick a template, optionally
 override the model and add a first task, and confirm — the plugin runs the
-`/roster` command, which the transcript records the way it records
+`/agent-role` command, which the transcript records the way it records
 `/compact` (a compact command entry: no message from you, no turn of the
 lead). The member is created with the template's prompt (frozen, never
 rewritten) and **stands by** until it is given work; a first task typed in
-the dialog becomes its first assignment. `/roster <template>` can also be
+the dialog becomes its first assignment. `/agent-role <template>` can also be
 typed directly. The lead agent can create members itself with the
-`roster_spawn` tool.
+`spawn_agent_role` tool.
 
 The member's model and reasoning effort can be overridden for a single spawn
 from the same dialog — the picker starts from the template's standard model,
@@ -22,7 +22,7 @@ and choosing "inherit the session model" clears it — without editing the
 template. A member created this way is not subject to the tier rules: you
 chose its model.
 
-**Cost tiers.** The lead does not choose a model. `roster_spawn` takes
+**Cost tiers.** The lead does not choose a model. `spawn_agent_role` takes
 `{ template, task?, tier?: 'cheap' | 'standard' | 'high', reason? }` and the
 plugin resolves the tier from the template's stored models:
 
@@ -54,8 +54,8 @@ ran, and one that ran on the standard route is marked as a fallback. A failed re
 as a warning on the tool result instead of a record.
 
 **Resident reuse.** A template's reuse policy is `role` (the default) or
-`task`. Under `role`, a spawn with a task — `roster_spawn`, the "+" dialog, or the
-typed `/roster` command, which share one member registry — hands the task to
+`task`. Under `role`, a spawn with a task — `spawn_agent_role`, the "+" dialog, or the
+typed `/agent-role` command, which share one member registry — hands the task to
 an idle member of the same template and model route in the caller's own team
 tree and creates a member only when there is none —
 including when the only member is busy, so parallel work never queues behind a
@@ -124,8 +124,8 @@ instead of the full record, before the member reads its next task.
 
 | Field | Type | Default | Volatile | Meaning |
 | --- | --- | --- | --- | --- |
-| `exposeAgentTools` | boolean | `true` | no | Expose the `roster_template_save` / `roster_template_list` authoring tools to the model. `roster_spawn` is always registered (the "+" flow depends on it). Structural: edits take effect after plugin reload. |
-| `dispatchPolicy` | string | the built-in policy (below) | yes | The standing instructions added to the lead's system prompt: check the roster catalog before creating a subagent, and which `roster_spawn` tier (cheap / standard / high) a task takes. Re-read at every prompt assembly, so an edit on the Plugins page applies to the lead's next step; an empty value injects no section (the catalog included). |
+| `exposeAgentTools` | boolean | `true` | no | Expose the `roster_template_save` / `roster_template_list` authoring tools to the model. `spawn_agent_role` is always registered (the "+" flow depends on it). Structural: edits take effect after plugin reload. |
+| `dispatchPolicy` | string | the built-in policy (below) | yes | The standing instructions added to the lead's system prompt: check the roster catalog before creating a subagent, and which `spawn_agent_role` tier (cheap / standard / high) a task takes. Re-read at every prompt assembly, so an edit on the Plugins page applies to the lead's next step; an empty value injects no section (the catalog included). |
 
 Under the policy the section also lists the **roster catalog** — one line per
 template: name, id, description and the tiers it configures. Models are
@@ -135,9 +135,9 @@ follows template edits on the next prompt assembly.
 The default `dispatchPolicy`:
 
 ```
-Before creating a subagent, first check the roster catalog below (the role templates configured for roster_spawn). When the task matches a template's role, dispatch it with roster_spawn rather than the plain subagent tool: the member then runs on the model tiers the template configures, carries the role's standing instructions, and an idle member of the role is reused instead of created anew. Use the plain subagent tool only when no template fits the task, or when the task needs a subagent that inherits this conversation's context.
+Before creating a subagent, first check the roster catalog below (the role templates configured for spawn_agent_role). When the task matches a template's role, dispatch it with spawn_agent_role rather than the plain subagent tool: the member then runs on the model tiers the template configures, carries the role's standing instructions, and an idle member of the role is reused instead of created anew. Use the plain subagent tool only when no template fits the task, or when the task needs a subagent that inherits this conversation's context.
 
-Choosing a tier for roster_spawn (cheap / standard / high):
+Choosing a tier for spawn_agent_role (cheap / standard / high):
 - Mechanical work — an isolated change with a complete spec, one or two files, code already written in the plan text, a small single-file review — takes cheap.
 - Integration and judgment — multi-file coordination, debugging, pattern matching, implementing from a prose description, reviewing an integration-heavy diff — takes standard. Standard is also the floor for anything that needs several turns: a cheaper model's extra turns cost more than the saving.
 - Architecture, design and the final whole-branch review take high.
@@ -169,7 +169,7 @@ so Settings showed none of the records already in
 `~/.dsh/storages/agent_roster.json`. `storage-pending` is that wait. A host
 that never provides `storageDomain` stays there.
 `tools-pending` is the state between the completed mount and the injected
-tools callback: the plugin registers `roster_spawn` only once `tools`,
+tools callback: the plugin registers `spawn_agent_role` only once `tools`,
 `subagents` and `systemPrompt` are available (on a host without a subagent
 runtime it stays there, which is honest — member creation is the plugin's core
 capability). The same callback registers the dispatch policy as a
@@ -180,7 +180,7 @@ failure writes `tools-failed`, a policy-section failure writes
 `policy-failed` mount has already unregistered its tools so nothing
 half-registered survives.
 The
-`/roster` command registers on its own callback (`commands`, `subagents`);
+`/agent-role` command registers on its own callback (`commands`, `subagents`);
 whichever callback lands last writes one terminal record naming both mounts
 (`command-registered` when only the command has mounted, `command-failed` on
 a failed command registration). The `tools-registered` record's detail carries `{ authoring, command }` — whether the

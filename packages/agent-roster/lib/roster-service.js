@@ -1,7 +1,7 @@
 /**
- * Agent roster Remote service: the `agentRoster` Typert namespace the client
+ * Agent roster Remote service: the `roles` Typert namespace the client
  * half (the Settings roster manager) calls for template CRUD. Member creation
- * is NOT here: it is the `roster_spawn` agent tool (ADR-0011), so the remote
+ * is NOT here: it is the `spawn_agent_role` agent tool (ADR-0011), so the remote
  * surface stays read/write-only on templates.
  *
  * TypertRemoteService precedent: chrome-cdp lib/status.js:15-40 — the class
@@ -55,7 +55,7 @@ const tierField = (input, existing, key) => (input?.[key] === undefined ? existi
 /** Prototype marker key the protocol reads (REMOTE_METHOD_DESCRIPTOR). */
 const REMOTE_METHODS = '@deepseek-ai/dsh-typert-protocol/remote-methods'
 
-export class AgentRosterService extends TypertRemoteService {
+export class RolesService extends TypertRemoteService {
   /**
    * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context; a
    *   genuine cordis Context, since the Service base registers with it (unit
@@ -63,13 +63,13 @@ export class AgentRosterService extends TypertRemoteService {
    *   diagnostics.spec precedent).
    * @param {ReturnType<typeof import('./store.js').openRosterStore>} store
    * @param {ReturnType<typeof import('./staging.js').createStaging>} staging - the
-   *   dialog's one-shot member requests, consumed by the `/roster` command.
+   *   dialog's one-shot member requests, consumed by the `/agent-role` command.
     * @param {ReturnType<typeof import('./members.js').createMemberRegistry>} [members]
     *   - the lead's member registry; its compaction marks are the
     *   compact-on-reuse hand-off (takeCompactionMark below).
    */
   constructor(ctx, store, staging, members) {
-    super(ctx, 'agentRoster', { namespace: 'agentRoster' })
+    super(ctx, 'roles', { namespace: 'roles' })
     this.store = store
     this.staging = staging
     this.members = members
@@ -192,7 +192,7 @@ export class AgentRosterService extends TypertRemoteService {
 
   /**
    * Stage the "+" dialog's member request for one session (ADR-0012). The
-   * `/roster` command takes it from here; nothing is spawned through this
+   * `/agent-role` command takes it from here; nothing is spawned through this
    * Remote. The template is resolved NOW, so an unknown one fails in the
    * dialog instead of inside the command node, and the model is validated by
    * the same rule the spawn applies.
@@ -235,7 +235,7 @@ export class AgentRosterService extends TypertRemoteService {
 // (chrome-cdp lib/status.js:31-40 pattern).
 {
   const direct = Object.freeze({ kind: 'direct' })
-  Object.defineProperty(AgentRosterService.prototype, REMOTE_METHODS, {
+  Object.defineProperty(RolesService.prototype, REMOTE_METHODS, {
     configurable: true,
     value: Object.freeze({
       version: 1,

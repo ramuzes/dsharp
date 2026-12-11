@@ -1,5 +1,5 @@
 /**
- * Agent-driven member creation (ADR-0011): the `roster_spawn` tool renders a
+ * Agent-driven member creation (ADR-0011): the `spawn_agent_role` tool renders a
  * role template into one ordinary subagent through the subagent runtime.
  *
  * Why a plugin tool rather than the model's own `subagent` call: DSH limits
@@ -148,7 +148,7 @@ const service = (scope, deps, name) => (deps?.[name] !== undefined ? deps[name] 
 /**
  * Resolve a template by record id or by EXACT display name — the two forms a
  * callers may pass (the lead sees ids from `roster_template_list`; the
- * `/roster` command receives whatever the user typed).
+ * `/agent-role` command receives whatever the user typed).
  * @param {{ all(): Promise<Array<{ id: string, name: string }>>, byId(id: string): Promise<object | undefined> }} store
  * @param {unknown} reference - id or exact name.
  * @returns {Promise<object>} the matching template record.
@@ -214,7 +214,7 @@ export async function spawnFromTemplate(scope, deps, input) {
       'subagents runtime is unavailable — cannot create team members / subagents 运行时不可用，无法创建成员')
   }
   const agent = input?.agent
-  if (agent === undefined || agent === null) throw new Error('roster_spawn requires a calling agent')
+  if (agent === undefined || agent === null) throw new Error('spawn_agent_role requires a calling agent')
   const template = input?.template
   if (template === undefined || template === null) {
     throw new RemoteError('roster/bad-request', 'template is required / template 不能为空', { field: 'template' })
@@ -250,7 +250,7 @@ export async function spawnFromTemplate(scope, deps, input) {
   // template and model route in this tree, listed as inactive by the runtime.
   //
   // The window between the `inactive` match and the delivered message is NOT
-  // closed by a claim: it is closed by the `roster_spawn` tool's exclusive
+  // closed by a claim: it is closed by the `spawn_agent_role` tool's exclusive
   // execution (isConcurrencySafe: false → { kind: 'exclusive' }, dsh
   // packages/core/tools/src/pipeline.ts:108; "exclusive runs alone and forms
   // an ordering barrier", packages/core/tools/src/contracts.ts:207), so two

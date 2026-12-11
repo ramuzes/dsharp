@@ -1,5 +1,5 @@
 /**
- * Tests for the `/roster` command (2026-11-25): the "+" dialog creates a
+ * Tests for the `/agent-role` command (2026-11-25): the "+" dialog creates a
  * member through a host command, the way `/compact` compacts — two log-only
  * lifecycle events and no model message (dsh packages/interaction/commands:
  * `execute()` appends `command/run` before the handler and `command/done` at
@@ -79,7 +79,7 @@ test('staging prunes expired entries of other sessions on access', () => {
 // the handler
 // ---------------------------------------------------------------------------
 
-test('a bare /roster consumes the staged request of the invoking session', async () => {
+test('a bare /agent-role consumes the staged request of the invoking session', async () => {
   const store = await makeStore(RESEARCHER)
   const staging = createStaging({ ttlMs: 120_000, now: () => 0 })
   staging.put('sess-1', { templateRef: 't1', model: { provider: 'acme', model: 'cheap' }, task: 'review payments' })
@@ -112,7 +112,7 @@ test('a standby spawn reports the member name and that it is standing by', async
   assert.ok(out.text.includes('inherits the session model'))
 })
 
-test('a typed "/roster <template>" adds that template with its defaults and no staged request', async () => {
+test('a typed "/agent-role <template>" adds that template with its defaults and no staged request', async () => {
   const store = await makeStore(RESEARCHER)
   const staging = createStaging({ ttlMs: 120_000, now: () => 0 })
   const recorded = makeSpawn()
@@ -151,7 +151,7 @@ test('a typed argument naming ANOTHER template beside a pending request is refus
   assert.match(refused.text, /still pending/)
   assert.match(refused.text, /Scout/)
   assert.equal(recorded.calls.length, 0, 'nothing is created for a conflicting run')
-  // The request survives the refusal: a bare /roster still uses it.
+  // The request survives the refusal: a bare /agent-role still uses it.
   const out = await command.handler(invocationOf('sess-1'))
   assert.equal(out.kind, 'success')
   assert.equal(recorded.calls[0].template.id, 't2')
@@ -188,7 +188,7 @@ test('without a staged request and without an argument the command answers its u
   const command = createRosterCommand({ store, staging: createStaging({ ttlMs: 1, now: () => 0 }), spawn: recorded.spawn })
   const out = await command.handler(invocationOf('sess-1', '   '))
   assert.equal(out.kind, 'error')
-  assert.match(out.text, /\/roster <template/)
+  assert.match(out.text, /\/agent-role <template/)
   assert.equal(recorded.calls.length, 0)
 })
 
@@ -222,14 +222,14 @@ test('a staged request is single-use even when its template cannot be resolved',
   const first = await command.handler(invocationOf('sess-1'))
   const second = await command.handler(invocationOf('sess-1'))
   assert.match(first.text, /roster\/not-found/)
-  assert.match(second.text, /\/roster <template/, 'the second run finds no staged request')
+  assert.match(second.text, /\/agent-role <template/, 'the second run finds no staged request')
   assert.equal(recorded.calls.length, 0)
 })
 
 test('the definition names the command, describes it, and hints its input', () => {
   const store = openRosterStore({ get: () => undefined })
   const command = createRosterCommand({ store, staging: createStaging({ ttlMs: 1, now: () => 0 }), spawn: makeSpawn().spawn })
-  assert.equal(command.name, 'roster')
+  assert.equal(command.name, 'agent-role')
   assert.equal(typeof command.description, 'string')
   assert.equal(typeof command.input.hint, 'string')
   assert.equal(typeof command.handler, 'function')
@@ -263,7 +263,7 @@ test('registerRosterCommand registers on the scope and hands its subagents to th
   }
   const off = registerRosterCommand(scope, { store, staging })
   assert.equal(registered.length, 1)
-  assert.equal(registered[0].name, 'roster')
+  assert.equal(registered[0].name, 'agent-role')
   assert.equal(typeof off, 'function')
   const out = await registered[0].handler(invocationOf('sess-1'))
   assert.equal(out.kind, 'success')
@@ -314,7 +314,7 @@ test('the disposer unregisters first and only then waits for an in-flight handle
   assert.equal(disposed, true)
 })
 
-test('a member created through /roster (staged request) is registered, so a later spawnFromTemplate of the same route reuses it', async () => {
+test('a member created through /agent-role (staged request) is registered, so a later spawnFromTemplate of the same route reuses it', async () => {
   // The registry thread: registerRosterCommand → spawnFromTemplate with
   // deps.registry. The subagents fake is the shared strict one (full
   // activation admission checks, full SubagentActivation return shape,

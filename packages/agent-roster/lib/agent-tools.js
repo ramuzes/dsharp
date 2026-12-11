@@ -1,7 +1,7 @@
 /**
- * Agent-facing roster tools: `roster_spawn` (the single creation path,
+ * Agent-facing roster tools: `spawn_agent_role` (the single creation path,
  * ADR-0011 — always registered) plus the authoring pair
- * `roster_template_save` / `roster_template_list` over the `agentRoster`
+ * `roster_template_save` / `roster_template_list` over the `roles`
  * remote service (lib/roster-service.js), gated by the `exposeAgentTools`
  * Config toggle.
  *
@@ -28,7 +28,7 @@
  * lib/index.js:845, :826) — so a stray legacy `default_model` argument is not an INVALID_ARGS; it maps
  * nowhere and never reaches the service.)
  *
- * roster_spawn takes a cost TIER, never a model (ADR-0013): the lead names
+ * spawn_agent_role takes a cost TIER, never a model (ADR-0013): the lead names
  * `cheap`, `standard` or `high` and, for `high`, states the escalation basis;
  * the route itself is resolved from the template's stored models by
  * lib/tiers.js, so the lead can no longer pick an arbitrary route or inherit
@@ -157,7 +157,7 @@ export function createCatalogCache(store, status) {
 }
 
 /**
- * Register the roster tools: `roster_spawn` always (the "+" flow depends on
+ * Register the roster tools: `spawn_agent_role` always (the "+" flow depends on
  * it), the authoring pair when `authoring` is true, and the dispatch-policy
  * prompt section (policy text plus the roster catalog) when the policy's
  * current text is non-empty.
@@ -168,7 +168,7 @@ export function createCatalogCache(store, status) {
  * @param {{
  *   saveTemplate(input: { id?: string, name: string, description?: string, prompt: string, cheapModel?: import('./store.js').ModelRef | null, standardModel?: import('./store.js').ModelRef | null, highTierModel?: import('./store.js').ModelRef | null, reuse?: 'role' | 'task' }): Promise<import('./store.js').RoleTemplate>,
  *   listTemplates(): Promise<import('./store.js').RoleTemplate[]>,
- * }} service - the `agentRoster` remote (lib/roster-service.js); only the
+ * }} service - the `roles` remote (lib/roster-service.js); only the
  *   two methods above are called.
  * @param {{ store: { all(): Promise<object[]>, byId(id: string): Promise<object | undefined>, log: { add(record: { id: string, at: string, sessionId: string, templateId: string, templateName: string, memberName: string, reason: string, appliedModel: import('./store.js').ModelRef | null }): Promise<void> } }, subagents: object, getPolicy?: () => unknown, catalog?: ReturnType<createCatalogCache>, onToolsRegistered?: () => void }} deps
  *   - the roster store (template resolution), the subagents runtime the
@@ -200,7 +200,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
 
   // ---- spawn (the single creation path, ADR-0011) ---------------------------
   register(defineTool({
-    name: 'roster_spawn',
+    name: 'spawn_agent_role',
     description: 'Give a task to a team member of a configured role template, creating the member when the role has no idle one. The template carries three model tiers — cheap, standard (the default) and high; a tier the template does not configure runs on its standard model (fallback). Choose the tier by the task, following the dispatch policy in your instructions. Escalation basis: (1) every new task starts on the tier the policy assigns; (2) move one tier up only after a rework on the lower tier failed to pass; (3) a task brief that names a tier may start there. The tier follows the task, never the role. `reason` is required with tier high. Once nothing is left but waiting for members, end your turn — the runtime starts your next turn when a member settles; do not poll with wait_agent.',
     parameters: {
       template: {
@@ -228,7 +228,7 @@ export function registerRosterTools(scope, service, deps, options = {}) {
       try {
         const agent = exec?.agent
         if (agent === undefined || agent === null) {
-          return 'roster_spawn failed: it requires a calling agent (this tool runs inside an agent only)'
+          return 'spawn_agent_role failed: it requires a calling agent (this tool runs inside an agent only)'
         }
         if (store === undefined) throw new Error('roster store is unavailable')
         // A high dispatch is refused before anything is looked up or

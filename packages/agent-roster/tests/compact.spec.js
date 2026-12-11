@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { openRosterStore, RoleTemplate } from '../lib/store.js'
 import { createMemberRegistry } from '../lib/members.js'
 import { spawnFromTemplate } from '../lib/spawn.js'
-import { AgentRosterService } from '../lib/roster-service.js'
+import { RolesService } from '../lib/roster-service.js'
 import { selectHistoryRange, registerCompactOnReuse } from '../lib/compact-on-reuse.js'
 import { LEAD, fakeSubagents } from './helpers/fake-subagents.js'
 
@@ -198,11 +198,11 @@ function listenerHarness({ marked = true, compaction, roster, log = [], options 
       return { shadowedSeqs: [start, end], shadowedTokenCount: 42 }
     },
   }
-  const agentRoster = roster ?? {
+  const roles = roster ?? {
     takeCompactionMark: (id) => (marked ? id === 'cs-1' : false),
     noteCompaction: (note) => calls.outcomes.push(note),
   }
-  const scope = strictScope({ compaction: engine, agentRoster })
+  const scope = strictScope({ compaction: engine, roles })
   scope.on = (name, listener) => { calls.registered.push(name); calls.listener = listener; return () => {} }
   const logger = { warn: (text) => log.push(String(text)) }
   const off = registerCompactOnReuse(scope, {
@@ -210,7 +210,7 @@ function listenerHarness({ marked = true, compaction, roster, log = [], options 
     pairing,
     minShadowedNodes: options?.minShadowedNodes,
   })
-  return { calls, agentRoster, off, log }
+  return { calls, roles, off, log }
 }
 
 /** The loop's pre-step payload (agent.ts preStep) and the innermost decision. */
@@ -252,7 +252,7 @@ test('a marked agent is compacted over the selected range, with the loop signal,
     takeCompactionMark: () => true,
     noteCompaction: (note) => { order.push('note'); calls.outcomes.push(note) },
   }
-  const scope = strictScope({ compaction: engine, agentRoster: roster })
+  const scope = strictScope({ compaction: engine, roles: roster })
   scope.on = (name, listener) => { calls.registered.push(name); calls.listener = listener; return () => {} }
   registerCompactOnReuse(scope, { pairing, logger: { warn () {} } })
   const input = payload(RICH)
@@ -326,7 +326,7 @@ test('the listener never throws into the loop: a roster service failure is conta
 
 /** The service without a cordis Context (tools.spec.js makeRoster shape). */
 function makeRoster(registry = createMemberRegistry()) {
-  const service = Object.create(AgentRosterService.prototype)
+  const service = Object.create(RolesService.prototype)
   service.store = openRosterStore({ get: () => undefined })
   service.members = registry
   return { service, registry }
@@ -358,7 +358,7 @@ test('the service hands a mark to the companion once and counts how each attempt
 })
 
 test('without a registry the service answers "no mark" instead of throwing', () => {
-  const service = Object.create(AgentRosterService.prototype)
+  const service = Object.create(RolesService.prototype)
   assert.equal(service.takeCompactionMark('cs-1'), false)
   service.noteCompaction({ outcome: 'failed', childId: 'cs-1' })
   assert.equal(service.compactionStats.failed, 1, 'a failure with no Context to log through is still counted')

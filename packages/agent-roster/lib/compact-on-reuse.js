@@ -69,10 +69,10 @@ export function selectHistoryRange(session, pairing, { minShadowedNodes = DEFAUL
 /**
  * Register the pre-step listener on the companion's scope.
  * @param {object} scope - the companion plugin's context: it injected
- *   `agentRoster` and `compaction` (accessing a service a scope did not
+ *   `roles` and `compaction` (accessing a service a scope did not
  *   inject throws — AGENTS.md 3), and owns the listener with its fiber.
  * @param {{
- *   agentRoster?: object, compaction?: object, logger?: { warn(text: string): void },
+ *   roles?: object, compaction?: object, logger?: { warn(text: string): void },
  *   pairing: (session: object, seq: number) => boolean, minShadowedNodes?: unknown,
  * }} deps - explicit services (test seam / DI); `pairing` is always given by
  *   the entry (compact.js).
@@ -89,7 +89,7 @@ export function registerCompactOnReuse(scope, deps) {
     try {
       // The mark is taken first, so one reuse compacts once however many
       // steps its turn takes.
-      const roster = service(scope, deps, 'agentRoster')
+      const roster = service(scope, deps, 'roles')
       if (roster?.takeCompactionMark?.(childId) !== true || signal?.aborted === true) return next()
       const session = agent.session
       const range = selectHistoryRange(session, deps.pairing, { minShadowedNodes })
@@ -105,7 +105,7 @@ export function registerCompactOnReuse(scope, deps) {
       // Containment (AGENTS.md): the member must still get its task.
       try {
         logger?.warn?.(`agent-roster: compact-on-reuse failed for member "${childId}": ${error?.message ?? String(error)}`)
-        service(scope, deps, 'agentRoster')?.noteCompaction?.({ outcome: 'failed', childId, error: error?.message ?? String(error) })
+        service(scope, deps, 'roles')?.noteCompaction?.({ outcome: 'failed', childId, error: error?.message ?? String(error) })
       } catch { /* reporting is best effort — never throw into the loop */ }
     }
     return next()

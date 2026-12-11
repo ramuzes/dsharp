@@ -33,7 +33,7 @@ host, decide where such a feature can live:
 - **The package declares a preset of its own: Agent Template** (`id:
   agent-template`). It is the shipped `standard` preset's plugin list
   restated, plus one row inside the compaction group: the package's preset
-  entry `dsh-agent-roster/compact`. The list is generated from the installed
+  entry `dsh-agent-roles/compact`. The list is generated from the installed
   dsh by `scripts/gen-preset.mjs` — never typed — and `cordis.patch.yml` is
   its output.
 - **Compaction is opt-in per template.** A template carries `compactOnReuse`

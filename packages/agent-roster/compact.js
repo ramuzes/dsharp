@@ -1,5 +1,5 @@
 /**
- * dsh-agent-roster, preset half: compact-on-reuse for roster members
+ * dsh-agent-roles, preset half: compact-on-reuse for roster members
  * (ADR-0015). This entry is NOT mounted by the bundle's Host row; it is
  * mounted inside a preset's `compaction` group — by the Agent Template
  * preset this package declares (cordis.patch.yml) — because `compaction` is
@@ -8,7 +8,7 @@
  * dispatched as usual and no compaction happens.
  *
  * Both injected services are hard dependencies on purpose (AGENTS.md 3): the
- * entry stays unmounted until the roster's `agentRoster` service and the
+ * entry stays unmounted until the roster's `roles` service and the
  * preset's `compaction` engine exist, and accesses them only through this
  * scope.
  */
@@ -17,7 +17,7 @@ import { toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import { DEFAULT_MIN_SHADOWED_NODES, registerCompactOnReuse } from './lib/compact-on-reuse.js'
 
 export const name = 'agent-roster-compact'
-export const inject = ['agentRoster', 'compaction']
+export const inject = ['roles', 'compaction']
 
 /** Row configuration of the preset entry. */
 export const Config = Schema.object({

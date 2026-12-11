@@ -1,4 +1,20 @@
-# dsh-agent-roster Live-Host Verification Runbook
+# dsh-agent-roles Live-Host Verification Runbook
+
+## 2026-12-11 · 0.7.0 — renamed to Agent Roles (ADR-0016), verified on a dedicated test profile
+
+Environment: the same test profile as the 0.6.0 run, with `dsh-agent-roster` 0.6.0 removed and `dsh-agent-roles` 0.7.0 installed; host 0.2.3-alpha.2; the spy-model driver.
+
+| Check | Observed |
+||---|
+| Mount | status file `tools-registered { authoring, command }`; host output is the one boot line |
+| Service | the driver resolved `roles` (the old `agentRoster` name resolves nothing) |
+| Command | `command: true` — `/agent-role` registered on the commands scope |
+| Tool | `spawn_agent_role` resolved from the tools registry and ran twice |
+| Stored templates survive | the template the 0.6.0 package wrote was found through `roles.listTemplates()` — the storage domain kept its name |
+| Row and preset | rows `agent-roles` and `preset-agent-template` active; the session runs the Agent Template preset |
+| Compact-on-reuse | second dispatch `reused: true, compactOnReuse: true`; counters `{ compacted: 1 }`; compaction events before the second request |
+
+Not verified live: the Settings page and the "+" dialog after the rename (client suite covers both on real React).
 
 ## 2026-12-11 · 0.6.0 — Agent Template preset and compact-on-reuse (ADR-0015), verified on a dedicated test profile
 

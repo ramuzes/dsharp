@@ -1,8 +1,8 @@
 /**
  * The dispatch policy: the standing text that tells the lead which cost tier
- * (cheap / standard / high) a roster_spawn dispatch takes. It is delivered as
+ * (cheap / standard / high) a spawn_agent_role dispatch takes. It is delivered as
  * a system-prompt section registered on the tools callback (lib/agent-tools.js
- * registerRosterTools, mounted from index.js), so the `roster_spawn` tool
+ * registerRosterTools, mounted from index.js), so the `spawn_agent_role` tool
  * description's "following the dispatch policy in your instructions" refers to
  * this text.
  *
@@ -25,12 +25,12 @@ import { TIERS, usableModel } from './tiers.js'
  * The built-in dispatch policy. Two parts: the DELEGATION rule — before the
  * lead creates a subagent with the plain `subagent` tool it checks the
  * roster catalog below for a matching role and hands the task to
- * `roster_spawn` instead — and the TIER rule, which tells it which cost tier
+ * `spawn_agent_role` instead — and the TIER rule, which tells it which cost tier
  * that dispatch takes.
  */
-export const DEFAULT_DISPATCH_POLICY = `Before creating a subagent, first check the roster catalog below (the role templates configured for roster_spawn). When the task matches a template's role, dispatch it with roster_spawn rather than the plain subagent tool: the member then runs on the model tiers the template configures, carries the role's standing instructions, and an idle member of the role is reused instead of created anew. Use the plain subagent tool only when no template fits the task, or when the task needs a subagent that inherits this conversation's context.
+export const DEFAULT_DISPATCH_POLICY = `Before creating a subagent, first check the roster catalog below (the role templates configured for spawn_agent_role). When the task matches a template's role, dispatch it with spawn_agent_role rather than the plain subagent tool: the member then runs on the model tiers the template configures, carries the role's standing instructions, and an idle member of the role is reused instead of created anew. Use the plain subagent tool only when no template fits the task, or when the task needs a subagent that inherits this conversation's context.
 
-Choosing a tier for roster_spawn (cheap / standard / high):
+Choosing a tier for spawn_agent_role (cheap / standard / high):
 - Mechanical work — an isolated change with a complete spec, one or two files, code already written in the plan text, a small single-file review — takes cheap.
 - Integration and judgment — multi-file coordination, debugging, pattern matching, implementing from a prose description, reviewing an integration-heavy diff — takes standard. Standard is also the floor for anything that needs several turns: a cheaper model's extra turns cost more than the saving.
 - Architecture, design and the final whole-branch review take high.
@@ -49,7 +49,7 @@ export const policySectionName = 'tool:agent-roster-policy'
  * The heading above the rendered catalog. It names the tool the catalog
  * serves, so the connection to the delegation rule above it is explicit.
  */
-export const CATALOG_HEADING = 'Roster catalog (roster_spawn templates):'
+export const CATALOG_HEADING = 'Roster catalog (spawn_agent_role templates):'
 
 /**
  * Describe a template's description for one catalog line: a sentence

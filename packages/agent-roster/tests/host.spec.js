@@ -1,7 +1,7 @@
 /**
  * Host-half tests. Task 1: config unwrap discipline, the staged status
  * writer, and the apply() boot sequence. Task 2: the storageDomain-backed
- * roster store and the AgentRosterService CRUD remote. Task 3 extends the
+ * roster store and the RolesService CRUD remote. Task 3 extends the
  * remote with spawnMember/teamStatus (their behavior lives in
  * tests/spawn.spec.js; only the Remote marker set is asserted here). Task 5
  * adds the tools inject to apply() — the tools themselves live in
@@ -29,7 +29,7 @@ import { apply, Config, setServiceFactoryForTests } from '../index.js'
 import { readString, readBoolean } from '../lib/wire.js'
 import { createStaging } from '../lib/staging.js'
 import { openRosterStore, RoleTemplate, HighTierUse, ModelRef } from '../lib/store.js'
-import { AgentRosterService } from '../lib/roster-service.js'
+import { RolesService } from '../lib/roster-service.js'
 import { DEFAULT_DISPATCH_POLICY } from '../lib/policy.js'
 
 /** Unwrap rule the host code itself uses (defensive: wrapper or plain). */
@@ -142,7 +142,7 @@ async function makeRoster() {
   const storage = makeFakeStorageDomain()
   const status = recordingStatus()
   const store = openRosterStore(scopeWithStorage(storage), status)
-  const service = Object.create(AgentRosterService.prototype)
+  const service = Object.create(RolesService.prototype)
   service.store = store
   return { service, store, storage, status }
 }
@@ -171,7 +171,7 @@ test('apply reads config through wrappers', async () => {
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).stage, 'storage-pending')
     host.injects[0].fn({ get: () => undefined })
     assert.equal(constructed.length, 1, 'service factory ran once, inside the storage inject')
-    assert.equal(host.injects.length, 3, 'the tools callback and the /roster command callback register once storage is in')
+    assert.equal(host.injects.length, 3, 'the tools callback and the /agent-role command callback register once storage is in')
     assert.deepEqual(host.injects[1].names, ['tools', 'subagents', 'systemPrompt'])
     assert.equal(host.effects.length, 1, 'wiring wrapped in exactly one ctx.effect')
     assert.ok(wrapperReads >= 1, 'exposeAgentTools must be read through the wrapper getter')
@@ -215,8 +215,8 @@ test('Config parses {} to exposeAgentTools: true', () => {
 
 test('Config exposes exactly two fields: the authoring toggle and the dispatch policy', () => {
   // ADR-0011 removed every draft field: drafting is gone and member creation
-  // is the always-on roster_spawn tool. The cost-tiers change adds the
-  // dispatch policy text (the prompt section behind roster_spawn's tier
+  // is the always-on spawn_agent_role tool. The cost-tiers change adds the
+  // dispatch policy text (the prompt section behind spawn_agent_role's tier
   // choice); nothing else belongs in Config.
   const parsed = Config({})
   assert.deepEqual(Object.keys(parsed), ['exposeAgentTools', 'dispatchPolicy'])
@@ -652,12 +652,12 @@ test('the store keeps high-tier use in its own domain, newest first', async () =
   assert.equal((await store.log.list(2)).length, 2)
 })
 
-test('AgentRosterService carries Remote markers for template CRUD, stageSpawn and listHighTierUse', () => {
+test('RolesService carries Remote markers for template CRUD, stageSpawn and listHighTierUse', () => {
   // remoteMethods reads markers off getPrototypeOf(service): pass an instance.
-  const markers = remoteMethods(Object.create(AgentRosterService.prototype))
+  const markers = remoteMethods(Object.create(RolesService.prototype))
   // ADR-0011 kept the remote surface to template CRUD (spawn is an agent
   // tool); ADR-0012 adds stageSpawn — the dialog stages its request here and
-  // the /roster command consumes it — and the tiers change adds the read-only
+  // the /agent-role command consumes it — and the tiers change adds the read-only
   // high-tier dispatch log. Nothing spawns through the remote.
   assert.deepEqual(markers.map((m) => m.method).sort(),
     ['deleteTemplate', 'listHighTierUse', 'listTemplates', 'saveTemplate', 'stageSpawn'])
@@ -842,7 +842,7 @@ test('apply containment: a service failure writes wire-failed, rethrows, and sti
 })
 
 // ---------------------------------------------------------------------------
-// stageSpawn (ADR-0012): the dialog's one-shot request for the /roster command
+// stageSpawn (ADR-0012): the dialog's one-shot request for the /agent-role command
 // ---------------------------------------------------------------------------
 
 /** The REAL service over the REAL store and a REAL staging (no cordis Context needed). */

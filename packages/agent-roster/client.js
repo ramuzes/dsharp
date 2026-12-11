@@ -1,5 +1,5 @@
 /**
- * dsh-agent-roster — browser half.
+ * dsh-agent-roles — browser half.
  *
  * One self-contained script in the client module system's factory format: it
  * calls window.__ModuleLoader__.load() with the package name and a factory
@@ -9,11 +9,11 @@
  *
 * ADR-0012 shape: the "+"-menu modal collects a template, an optional
  * per-spawn model and an optional first task, stages that request through the
- * `agentRoster` remote and runs `/roster` on the session. The command is the
+ * `roles` remote and runs `/agent-role` on the session. The command is the
  * host's act-without-a-model-message path (two log-only lifecycle events, the
  * `/compact` precedent): no user bubble, no lead turn. The member itself is
  * created host-side by the command handler through the subagent runtime; the
- * lead can still create members itself with the `roster_spawn` tool.
+ * lead can still create members itself with the `spawn_agent_role` tool.
  * The Settings section is the roster manager (list/add/edit/delete and the
  * per-template default model); the templates are the whole configuration —
  * there is no drafting surface and no teamwork gating.
@@ -44,7 +44,7 @@
  * - `ctx.remote.$mount` with version-1 invocation descriptors
  *   (packages/typert/protocol/src/types.ts InvocationDescriptor) — the
  *   chrome-cdp client.js:385-399 pattern. The mounted namespace is read
- *   through the sanctioned optional lookup `ctx.get('remote.agentRoster')`;
+ *   through the sanctioned optional lookup `ctx.get('remote.roles')`;
  *   property access on a non-injected remote THROWS in cordis (the engram
  *   0.1.2 incident), so every read goes through the try/lookup helper.
  * - `remote.session.modelCatalog()` — host `@Remote('modelCatalog')`
@@ -75,9 +75,9 @@
  *   shows this section's entry on the bundle row (settings shell
  *   contract). The section body is the roster manager: templates are the
  *   only configuration the plugin has.
- * - `sessions` client service (inject list) — the object layer the `/roster`
+ * - `sessions` client service (inject list) — the object layer the `/agent-role`
  *   command line is admitted through: `ctx.sessions.using(sessionId, {
- *   source }, ref => ref.binding.session.command('/roster <name>'))`
+ *   source }, ref => ref.binding.session.command('/agent-role <name>'))`
  *   (api/session-controller/src/client/sessions/session.ts `command()`:
  *   "the full command line, leading slash included… the host executor durably
  *   logs the lifecycle; outcomes render as flow nodes, never as a response
@@ -85,7 +85,7 @@
  *   service.ts `sessions.using(…)` (ADR-0012).
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-agent-roster',
+  id: 'dsh-agent-roles',
   factory(require) {
     const React = require('react')
     const { createPortal } = require('react-dom')
@@ -98,7 +98,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     /** Registration identity: the package name. */
-    const ID = 'dsh-agent-roster'
+    const ID = 'dsh-agent-roles'
     /** This plugin's copy namespace. */
     const NS = 'agent-roster'
     /** The overlay seat's id within conversation.input.overlay. */
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
       'command.sending': '创建中…',
       'command.sent': '已提交创建成员「{name}」的请求，结果见会话中的命令记录',
       'command.failed': '创建失败',
-      'command.unmatched': '宿主没有 /roster 命令：请确认 Agent Template 插件已启用且为最新版本',
+      'command.unmatched': '宿主没有 /agent-role 命令：请确认 Agent Template 插件已启用且为最新版本',
       'command.noStage': '宿主侧插件过旧，不支持从弹窗创建成员；请更新并重新加载 Agent Template',
       'command.unavailable': '会话命令通道不可用，无法创建成员',
       'model.effort.label': '推理力度（可选）',
@@ -191,7 +191,7 @@ window.__ModuleLoader__.load({
       'command.sending': 'Creating…',
       'command.sent': 'Requested member «{name}»; the outcome appears in the command record of this conversation',
       'command.failed': 'Creation failed',
-      'command.unmatched': 'The host has no /roster command: make sure the Agent Template plugin is enabled and up to date',
+      'command.unmatched': 'The host has no /agent-role command: make sure the Agent Template plugin is enabled and up to date',
       'command.noStage': 'The host half is too old to create members from the dialog; update and reload Agent Template',
       'command.unavailable': 'The session command channel is unavailable; cannot create the member',
       'model.effort.label': 'Reasoning effort (optional)',
@@ -252,9 +252,9 @@ window.__ModuleLoader__.load({
     let pluginCtx = null
 
     /**
-     * Optional lookup of one client service by name — `remote.agentRoster`
+     * Optional lookup of one client service by name — `remote.roles`
      * (our mounted namespace), `remote.session` (the model catalog), and
-     * `sessions` (the session object layer the `/roster` command line is
+     * `sessions` (the session object layer the `/agent-role` command line is
      * admitted through). Try-guarded ctx.get: undefined when the service is absent on
      * this host, so every consumer degrades instead of throwing.
      */
@@ -263,7 +263,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Optional roster namespace lookup; undefined until $mount lands. */
-    const rosterNs = () => optService('remote.agentRoster')
+    const rosterNs = () => optService('remote.roles')
 
     /**
      * Await one RemoteResult-shaped call and yield its value: `{ok: true}`
@@ -307,7 +307,7 @@ window.__ModuleLoader__.load({
     // generated remote artifacts `import { z } from 'zod'`).
     const STRICT_JSON_CODEC = Object.freeze({
       mode: 'strict',
-      typeSymbol: '@local/dsh-agent-roster/json-value',
+      typeSymbol: '@local/dsh-agent-roles/json-value',
       create: () => z.unknown(),
     })
     const jsonParameter = (name) => Object.freeze({ name, wire: name, source: 'json', codec: STRICT_JSON_CODEC })
@@ -320,20 +320,20 @@ window.__ModuleLoader__.load({
     ]
 
     /**
-     * Mount this plugin's `agentRoster` Remote namespace. Contained like the
+     * Mount this plugin's `roles` Remote namespace. Contained like the
      * chrome-cdp precedent: a failed mount must never surface as an
      * unhandled rejection in the page — the modal simply renders its
-     * unavailable line while `remote.agentRoster` is missing.
+     * unavailable line while `remote.roles` is missing.
      * @param {any} ctx - client context carrying remote.
      * @returns {() => void} disposer for ctx.effect.
      */
-    function mountAgentRosterRemote(ctx) {
+    function mountRolesRemote(ctx) {
       const owned = ctx.remote.$mount({
         package: ID,
         descriptors: ROSTER_METHODS.map(({ method, parameters }) => ({
-          id: `${ID}#agentRoster/${method}`,
-          service: 'agentRoster',
-          namespace: 'agentRoster',
+          id: `${ID}#roles/${method}`,
+          service: 'roles',
+          namespace: 'roles',
           method,
           invocation: { kind: 'direct' },
           parameters,
@@ -801,7 +801,7 @@ window.__ModuleLoader__.load({
     /**
      * The "+"-menu modal (ADR-0012): pick a template, optionally override the
      * member model and give a first task, then confirm. Confirming stages the
-     * request and runs `/roster` — nothing is injected into the conversation.
+     * request and runs `/agent-role` — nothing is injected into the conversation.
      * The member MODEL is the one surface the user may override per spawn: the
      * picker starts from the template's STANDARD model (cheap and high are
      * dispatch-only tiers the host applies per task) and the choice is
@@ -878,7 +878,7 @@ window.__ModuleLoader__.load({
 
       /**
        * Create the member the way `/compact` compacts: stage what the user
-       * chose through the remote, then run `/roster` on this session. The
+       * chose through the remote, then run `/agent-role` on this session. The
        * command leaves two log-only lifecycle events in the transcript and no
        * model message (dsh packages/interaction/commands README); its outcome
        * renders as a flow node, so the admission `{ matched }` is all this
@@ -900,7 +900,7 @@ window.__ModuleLoader__.load({
             // Bare on purpose: a lost staged request then surfaces as the
             // command's usage text instead of a member created with the
             // template defaults and none of the user's choices.
-            const result = await reference.binding.session.command('/roster')
+            const result = await reference.binding.session.command('/agent-role')
             if (result?.ok === false) throw result.error ?? new Error(t('command.failed'))
             if (result.value?.matched !== true) throw new Error(t('command.unmatched'))
             return result
@@ -1852,8 +1852,8 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         pluginCtx = ctx
         const t = ctx.locale.bind(NS)
-        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-agent-roster: dictionaries')
-        ctx.effect(() => mountAgentRosterRemote(ctx), 'dsh-agent-roster: roster remote namespace')
+        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-agent-roles: dictionaries')
+        ctx.effect(() => mountRolesRemote(ctx), 'dsh-agent-roles: roster remote namespace')
         ctx.effect(() => ctx.commandUi.register({
           name: 'add-agent-member',
           label: () => t('command.label'),
@@ -1861,7 +1861,7 @@ window.__ModuleLoader__.load({
           icon: IconPlusOutlineRegular,
           available: () => true,
           ui: { kind: 'action', run: (session) => { openRosterModal(session.sessionId) } },
-        }), 'dsh-agent-roster: + command')
+        }), 'dsh-agent-roles: + command')
         ctx.effect(() => ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register(
           {
             name: 'conversation.input.overlay',
@@ -1871,7 +1871,7 @@ window.__ModuleLoader__.load({
             inject: (sessionId) => ({ sessionId }),
           },
           RosterModalSeat,
-        )), 'dsh-agent-roster: spawn modal seat')
+        )), 'dsh-agent-roles: spawn modal seat')
         // The Settings page section (2026-11-23 UX ruling: role
         // configuration lives in Settings next to models/presets, not on
         // the Plugins-page card). One `settings.section` list entry — the
@@ -1884,14 +1884,14 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register(
           { name: 'settings.section', id: 'agent-roster', order: 40, locale: NS, label: () => t('settings.nav') },
           RosterSettingsSection,
-        )), 'dsh-agent-roster: settings section')
+        )), 'dsh-agent-roles: settings section')
         // The nav glyph for that entry: same id as the section, so the shell
         // addresses it; without this the row shows the default gear.
         ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register(
           { name: 'settings.section.icon', id: 'agent-roster', locale: NS, label: () => t('settings.nav') },
           RosterSectionIcon,
-        )), 'dsh-agent-roster: settings section icon')
-        ctx.effect(() => injectStyles(), 'dsh-agent-roster: styles')
+        )), 'dsh-agent-roles: settings section icon')
+        ctx.effect(() => injectStyles(), 'dsh-agent-roles: styles')
       },
     }
   },

@@ -5,7 +5,7 @@
  * The dsh Loader hands plugin config fields as schemastery reactive wrappers —
  * objects with `.get()` — never as plain strings/booleans. Raw use dies with
  * `TypeError: x.replace is not a function` at mount. EVERY config read in
- * dsh-agent-roster goes through readString/readBoolean, including boot-only
+ * dsh-agent-roles goes through readString/readBoolean, including boot-only
  * paths. Tests may hand plain values; the helpers accept both shapes.
  */
 
@@ -34,7 +34,7 @@ export function readBoolean(value) {
 
 /**
  * Map one roster failure to model-safe text; never rethrow into the host.
- * Shared by the agent tools and the `/roster` command (one wording for both).
+ * Shared by the agent tools and the `/agent-role` command (one wording for both).
  * Typed roster/ failures discriminate by code, never instanceof (the
  * protocol's rule — @deepseek-ai/dsh-typert-protocol RemoteError); their
  * messages are already bilingual for the UI, usable verbatim.

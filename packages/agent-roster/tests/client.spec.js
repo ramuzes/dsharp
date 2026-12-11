@@ -303,7 +303,7 @@ function makeCtx({ roster, extras, sessions: sessionsConfig } = {}) {
           }
         }
         recorded.mounts.push(contribution)
-        if (roster !== null && roster !== undefined) remoteNamespaces['remote.agentRoster'] = roster
+        if (roster !== null && roster !== undefined) remoteNamespaces['remote.roles'] = roster
         return Promise.resolve(() => {})
       },
     },
@@ -485,9 +485,9 @@ const catalogFace = () => ({ ok: true, value: CATALOG })
 // Module shape, locale, mount
 // ---------------------------------------------------------------------------
 
-test('client.js registers one module named dsh-agent-roster in the factory format', () => {
+test('client.js registers one module named dsh-agent-roles in the factory format', () => {
   assert.equal(loaded.length, 1)
-  assert.equal(loaded[0].id, 'dsh-agent-roster')
+  assert.equal(loaded[0].id, 'dsh-agent-roles')
   assert.equal(typeof loaded[0].factory, 'function')
 })
 
@@ -528,12 +528,12 @@ test('the remote namespace mounts five method descriptors', () => {
   const { recorded } = applyPlugin({})
   assert.equal(recorded.mounts.length, 1)
   const mount = recorded.mounts[0]
-  assert.equal(mount.package, 'dsh-agent-roster')
+  assert.equal(mount.package, 'dsh-agent-roles')
   assert.deepEqual(mount.descriptors.map((d) => d.method).sort(), ['deleteTemplate', 'listHighTierUse', 'listTemplates', 'saveTemplate', 'stageSpawn'])
 })
 
 // ---------------------------------------------------------------------------
-// The "+" modal — staging the member request and running /roster
+// The "+" modal — staging the member request and running /agent-role
 // ---------------------------------------------------------------------------
 
 test('run(session) opens the modal through the overlay seat and cancel closes it', async () => {
@@ -547,7 +547,7 @@ test('run(session) opens the modal through the overlay seat and cancel closes it
   assert.ok(root, 'the scoped root renders')
   // Templates, the per-spawn model, the first task. There is no instruction
   // preview any more: the dialog injects nothing into the conversation
-  // (ADR-0012) — it stages a request and runs /roster.
+  // (ADR-0012) — it stages a request and runs /agent-role.
   assert.deepEqual(root.children.map((child) => child.props['data-agent-roster-section']),
     ['templates', 'model', 'task'])
   const cancel = inModal(modal, (node) => node.props?.['data-agent-roster-cancel'] !== undefined)
@@ -623,7 +623,7 @@ test('the selected template description shows under the trigger when it has one'
   assert.ok(texts(hint).includes('Finds and reads sources'))
 })
 
-test('confirm stages the request for this session and runs /roster — nothing is injected into the conversation', async () => {
+test('confirm stages the request for this session and runs /agent-role — nothing is injected into the conversation', async () => {
   const view = await openModal()
   const request = await stagedRequest(view)
   // An untouched template without a default: inherit the session model, no task.
@@ -632,7 +632,7 @@ test('confirm stages the request for this session and runs /roster — nothing i
     { target: 'sess-1', options: { source: 'agent-roster' } },
     // Bare on purpose: a lost staged request must surface as the usage text,
     // never fall back to adding a member with the template defaults.
-    { command: '/roster' },
+    { command: '/agent-role' },
   ], 'the session receives one bare command line and never a prompt')
   const banner = find(view.vdom, (node) => node.props?.['data-agent-roster-banner'] === 'success')
   assert.ok(banner, 'the success banner renders')
@@ -644,13 +644,13 @@ test('picking another template stages that template; the command line stays bare
   await pickMenuOption(view, 'data-agent-roster-template', 'tpl-reviewer')
   const request = await stagedRequest(view)
   assert.equal(request.templateId, 'tpl-reviewer')
-  assert.deepEqual(commandLines(view), ['/roster'])
+  assert.deepEqual(commandLines(view), ['/agent-role'])
 })
 
 test('the task field travels to the staging as typed; the host trims it', async () => {
   const view = await openModal()
   await typeInto(view, 'data-agent-roster-task', '  review the payments module  ')
-  // The dialog forwards the field verbatim; AgentRosterService.stageSpawn
+  // The dialog forwards the field verbatim; RolesService.stageSpawn
   // trims (tests/host.spec.js "task trimmed"), so there is one trimming rule.
   assert.equal((await stagedRequest(view)).task, '  review the payments module  ')
 })
@@ -773,7 +773,7 @@ test('a refused staging renders its error and runs no command', async () => {
 })
 
 test('a command the host does not know is reported, not silently ignored', async () => {
-  // matched:false means no /roster is registered on this host (the host half
+  // matched:false means no /agent-role is registered on this host (the host half
   // missing or too old).
   const view = await openModal({ sessions: { commandResult: { ok: true, value: { matched: false } } } })
   await confirmModal(view)
@@ -1284,7 +1284,7 @@ test('a second confirm while the first is in flight stages nothing more', async 
   assert.equal(view.roster.staged.length, 1, 'the guarded click stages nothing')
   release({ ok: true, value: { matched: true } })
   await view.interact()
-  assert.deepEqual(commandLines(view), ['/roster'])
+  assert.deepEqual(commandLines(view), ['/agent-role'])
   assert.ok(find(view.vdom, (node) => node.props?.['data-agent-roster-banner'] === 'success'), 'the first request completes')
 })
 

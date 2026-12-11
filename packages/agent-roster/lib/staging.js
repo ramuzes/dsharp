@@ -3,7 +3,7 @@
  *
  * The "+" dialog no longer injects an instruction into the conversation. It
  * stages what the user chose — template, per-spawn model, first task — through
- * the Remote, then runs `/roster`; the command handler takes the request of
+ * the Remote, then runs `/agent-role`; the command handler takes the request of
  * ITS OWN session, so the free-text task never has to travel through a
  * command line and a request can never fire in a session other than the one
  * the user was looking at.

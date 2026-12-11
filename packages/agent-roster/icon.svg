@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- dsh-agent-roster: a roster card of member rows with a "+" add badge -->
+  <!-- dsh-agent-roles: a roster card of member rows with a "+" add badge -->
   <rect x="8" y="10" width="40" height="44" rx="6" fill="none" stroke="#1b9e77" stroke-width="4" />
   <circle cx="17" cy="22" r="3" fill="#1b9e77" />
   <line x1="25" y1="22" x2="40" y2="22" stroke="#1b9e77" stroke-width="3" stroke-linecap="round" />

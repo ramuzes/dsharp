@@ -1,7 +1,7 @@
 /**
- * dsh-agent-roster — Host half: Config schema and staged boot observability,
- * the storageDomain-backed template store, the `agentRoster` template-CRUD
- * remote mounted on top of it, the agent tools — `roster_spawn` (the
+ * dsh-agent-roles — Host half: Config schema and staged boot observability,
+ * the storageDomain-backed template store, the `roles` template-CRUD
+ * remote mounted on top of it, the agent tools — `spawn_agent_role` (the
  * always-on creation path, ADR-0011) plus roster_template_save /
  * roster_template_list behind the (non-volatile) exposeAgentTools toggle —
  * and the dispatch policy, a system-prompt section whose text is the volatile
@@ -24,7 +24,7 @@ import { openRosterStore } from './lib/store.js'
 import { createStaging } from './lib/staging.js'
 import { createMemberRegistry } from './lib/members.js'
 import { registerRosterCommand } from './lib/roster-command.js'
-import { AgentRosterService } from './lib/roster-service.js'
+import { RolesService } from './lib/roster-service.js'
 import { registerRosterTools, createCatalogCache } from './lib/agent-tools.js'
 import { DEFAULT_DISPATCH_POLICY } from './lib/policy.js'
 
@@ -50,9 +50,9 @@ export function setServiceFactoryForTests(factory) { serviceFactory = factory }
  */
 export const Config = Schema.object({
   exposeAgentTools: Schema.boolean().default(true)
-    .description('Expose the roster_template_save / roster_template_list authoring tools to the model (roster_spawn is always on)'),
+    .description('Expose the roster_template_save / roster_template_list authoring tools to the model (spawn_agent_role is always on)'),
   dispatchPolicy: Schema.string().default(DEFAULT_DISPATCH_POLICY)
-    .description('Standing instructions telling the lead which roster_spawn tier (cheap / standard / high) a task takes; an empty value registers no policy section'),
+    .description('Standing instructions telling the lead which spawn_agent_role tier (cheap / standard / high) a task takes; an empty value registers no policy section'),
 })
 
 /**
@@ -87,7 +87,7 @@ export function apply(ctx, config) {
     try {
       // The ONLY config read in this file — through the unwrap helper,
       // never raw (a wrapper-typed field must not crash the boot path).
-      // The authoring pair is gated on this value; roster_spawn is not.
+      // The authoring pair is gated on this value; spawn_agent_role is not.
       const exposeAgentTools = readBoolean(config.exposeAgentTools)
       status.write('wire-ready', { exposeAgentTools })
       // Do not open the store here. ctx.get('storageDomain') at effect time
@@ -96,7 +96,7 @@ export function apply(ctx, config) {
       // inject(['storageDomain']) runs once the service is active and re-runs
       // if it changes (cordis registry.ts inject).
       status.write('storage-pending')
-      // The dialog stages its member request here; the /roster command (its
+      // The dialog stages its member request here; the /agent-role command (its
       // own inject callback below) takes it (ADR-0012). The store, the
       // service and both callbacks live in the storage inject so none of
       // them can bind a memory store created before the domain exists.
@@ -134,7 +134,7 @@ export function apply(ctx, config) {
       // The registry is passed in, never assigned afterwards: the test seam's
       // factory may return anything (lib/roster-service.js `members`).
       const factory = serviceFactory
-        ?? ((ctx2, store2, staging2, members2) => new AgentRosterService(ctx2, store2, staging2, members2))
+        ?? ((ctx2, store2, staging2, members2) => new RolesService(ctx2, store2, staging2, members2))
       // The lead's member registry is also the compact-on-reuse hand-off
       // (ADR-0015): a reuse sets a mark here (lib/spawn.js) and the preset
       // companion takes it through the service (lib/roster-service.js).
@@ -148,13 +148,13 @@ export function apply(ctx, config) {
       status.write('tools-pending')
 
       // ---- model-facing tools + the dispatch policy -------------------------
-      // `roster_spawn` is registered regardless of the toggle: the lead
+      // `spawn_agent_role` is registered regardless of the toggle: the lead
       // creates members with it from the conversation (ADR-0011; the dialog
-      // itself creates members through the `/roster` command, ADR-0012), so
+      // itself creates members through the `/agent-role` command, ADR-0012), so
       // gating it would take that path away. Only the authoring pair follows the
       // `exposeAgentTools` toggle, which is structural (non-volatile Config):
       // edits apply after a plugin reload, not live. The dispatch policy — the
-      // text behind roster_spawn's "the dispatch policy in your instructions"
+      // text behind spawn_agent_role's "the dispatch policy in your instructions"
       // — is a system-prompt section (lib/policy.js) registered on this same
       // callback, so `systemPrompt` is injected as a hard dependency: on a
       // host that does not provide it the callback never runs and the mount
@@ -205,11 +205,11 @@ export function apply(ctx, config) {
         })
       }
 
-      // ---- the /roster command (ADR-0012) -----------------------------------
+      // ---- the /agent-role command (ADR-0012) -----------------------------------
       // How the "+" dialog creates a member: it stages the request through the
-      // remote and runs `/roster`, which leaves two log-only lifecycle events
+      // remote and runs `/agent-role`, which leaves two log-only lifecycle events
       // and no model message (the `/compact` path). Registered independently
-      // of the tools so a host without the commands service keeps roster_spawn.
+      // of the tools so a host without the commands service keeps spawn_agent_role.
       // Both services are injected on purpose (AGENTS.md 3): the handler
       // spawns through `subagents`.
       ctx.inject(['commands', 'subagents'], (commandScope) => {
@@ -248,5 +248,5 @@ export function apply(ctx, config) {
       status.write('wire-failed', String(error))
       throw error
     }
-  }, 'dsh-agent-roster: store and service wiring')
+  }, 'dsh-agent-roles: store and service wiring')
 }

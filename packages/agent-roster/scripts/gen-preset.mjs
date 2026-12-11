@@ -47,7 +47,7 @@ function firstAfter(text, needle, from) {
 
 const COMPACTION_ROW = [
   '              - id: agent-roster-compact',
-  "                name: dsh-agent-roster/compact",
+  "                name: dsh-agent-roles/compact",
   '                config: {}',
 ].join('\n')
 
@@ -84,7 +84,7 @@ const header = [
   '# script, not this file. Two declarations: the Host row, then the Agent',
   '# Template preset (the shipped `standard` preset restated from the installed',
   '# dsh, plus the package\'s preset entry inside its compaction group).',
-  `# dsh-agent-roster ${version}.`,
+  `# dsh-agent-roles ${version}.`,
   '',
 ].join('\n')
 const host = readFileSync(join(pkg, 'patches/host.patch.yml'), 'utf8')

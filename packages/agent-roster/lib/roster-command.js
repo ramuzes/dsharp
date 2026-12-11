@@ -1,5 +1,5 @@
 /**
- * The `/roster` command (2026-11-25): how the "+" dialog creates a member.
+ * The `/agent-role` command (2026-11-25): how the "+" dialog creates a member.
  *
  * Why a command and not an injected message: the dialog used to inject its
  * instruction through the composer, which DSH defines as the user speaking —
@@ -12,11 +12,11 @@
  *
  * Two ways in, one spawn:
  *   - the dialog: stage the request (lib/staging.js), then run a BARE
- *     `/roster` — the handler uses the staged request of its session. Bare on
+ *     `/agent-role` — the handler uses the staged request of its session. Bare on
  *     purpose: if the request was lost (host remount, expiry) the command
  *     answers its usage instead of silently adding a member with the template
  *     defaults and none of the user's choices (review 2026-11-25);
- *   - typed: `/roster <template name or id>` — that template, its standard
+ *   - typed: `/agent-role <template name or id>` — that template, its standard
  *     model (or the session model when it has none), no task (a standby
  *     member).
  * A typed argument beside a pending dialog request must name the same
@@ -29,8 +29,8 @@
 import { failureText, readString } from './wire.js'
 import { resolveTemplateRef, spawnFromTemplate } from './spawn.js'
 
-const NAME = 'roster'
-const USAGE = 'Usage: /roster <template name or id> — adds a member from a role template; it stands by until it is given work. / 用法：/roster <模板名或 id>：按角色模板添加一名成员，待命等待派活。'
+const NAME = 'agent-role'
+const USAGE = 'Usage: /agent-role <template name or id> — adds a member from a role template; it stands by until it is given work. / 用法：/agent-role <模板名或 id>：按角色模板添加一名成员，待命等待派活。'
 
 /**
  * The command/done text for a created — or reused (ADR-0013) — member. A
@@ -52,7 +52,7 @@ function successText(result, template, task) {
 }
 
 /**
- * Build the `/roster` command definition over explicit collaborators.
+ * Build the `/agent-role` command definition over explicit collaborators.
  * @param {{ store: object, staging: object, spawn: (input: object) => Promise<object> }} deps
  *   - the roster store (template resolution), the staged-request slots, and
  *     the spawn (lib/spawn.js spawnFromTemplate in production).
@@ -114,7 +114,7 @@ export function createRosterCommand({ store, staging, spawn }) {
 }
 
 /**
- * Register `/roster` on a scope that injects `commands` and `subagents`.
+ * Register `/agent-role` on a scope that injects `commands` and `subagents`.
  * The returned disposer unregisters first (no new invocation can enter) and
  * then waits for started handlers to settle — the `/compact` lifecycle rule
  * (compaction/command-compact/src/index.ts: "composite teardown is LIFO").

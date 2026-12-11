@@ -1,6 +1,6 @@
-# dsh-agent-roster bundle layer: one row mounting the Host half (apply()
-# scaffold — apply() writes its boot stages; the store, the agentRoster
-# template-CRUD remote, the roster_spawn tool and the authoring tools all
+# dsh-agent-roles bundle layer: one row mounting the Host half (apply()
+# scaffold — apply() writes its boot stages; the store, the roles
+# template-CRUD remote, the spawn_agent_role tool and the authoring tools all
 # mount from it). The same package
 # also carries the browser half (package.json dsh.client + ./client export),
 # which the client module system attaches to this row.
@@ -9,6 +9,6 @@
 # Config) and is edited on the Plugins page — later layers win, per the usual
 # layer order.
 - insert:
-    - id: agent-roster
-      name: dsh-agent-roster
+    - id: agent-roles
+      name: dsh-agent-roles
       config: {}

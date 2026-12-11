@@ -11,10 +11,10 @@
  * apply-level fake host is the host.spec.js makeFakeHost shape (framework
  * surface inject/effect/get only; everything else throws like a
  * non-injected service access). The upsert and list tests drive the REAL
- * AgentRosterService over the REAL store in memory mode, so name-taken and
+ * RolesService over the REAL store in memory mode, so name-taken and
  * patch-semantics enforcement is the production one, not a fake's.
  *
- * roster_spawn takes a model TIER and the escalation basis, never a model
+ * spawn_agent_role takes a model TIER and the escalation basis, never a model
  * (ADR-0013): the lead cannot pick an arbitrary route or inherit its own.
  */
 import test from 'node:test'
@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { apply, Config, setServiceFactoryForTests } from '../index.js'
 import { openRosterStore } from '../lib/store.js'
-import { AgentRosterService } from '../lib/roster-service.js'
+import { RolesService } from '../lib/roster-service.js'
 import { registerRosterTools } from '../lib/agent-tools.js'
 import { assembleMemberOpening } from '../lib/spawn.js'
 import { CATALOG_HEADING, DEFAULT_DISPATCH_POLICY, policySectionName, renderCatalog } from '../lib/policy.js'
@@ -120,7 +120,7 @@ function makeRecordingService(overrides = {}) {
  */
 function makeRoster() {
   const store = openRosterStore({ get: () => undefined })
-  const service = Object.create(AgentRosterService.prototype)
+  const service = Object.create(RolesService.prototype)
   service.store = store
   return { service, store }
 }
@@ -221,19 +221,19 @@ test('registerRosterTools registers three tools; the disposer unregisters all', 
   const dispose = registerRosterTools(scope, makeRecordingService(), { store: makeRoster().store, subagents })
   assert.deepEqual(
     scope.registered.map((t) => t.name).sort(),
-    ['roster_spawn', 'roster_template_list', 'roster_template_save'],
+    ['roster_template_list', 'roster_template_save', 'spawn_agent_role'],
   )
   assert.equal(typeof dispose, 'function')
   dispose()
-  assert.deepEqual(scope.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'])
+  assert.deepEqual(scope.disposed.sort(), ['roster_template_list', 'roster_template_save', 'spawn_agent_role'])
 })
 
 test('the authoring toggle drops save/list but keeps the spawn tool', () => {
   const scope = makeToolsScope()
   const dispose = registerRosterTools(scope, makeRecordingService(), { store: makeRoster().store, subagents: makeSubagents() }, { authoring: false })
-  assert.deepEqual(scope.registered.map((t) => t.name), ['roster_spawn'])
+  assert.deepEqual(scope.registered.map((t) => t.name), ['spawn_agent_role'])
   dispose()
-  assert.deepEqual(scope.disposed, ['roster_spawn'])
+  assert.deepEqual(scope.disposed, ['spawn_agent_role'])
 })
 
 test('roster_template_list is concurrency-safe; roster_template_save is not', () => {
@@ -456,9 +456,9 @@ test('apply registers the tools inject and all three tools when exposeAgentTools
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, validConfig({ exposeAgentTools: { get: () => true } }))
     openStorage(host)
-    // Two independent callbacks: the tools, and the /roster command (ADR-0012).
+    // Two independent callbacks: the tools, and the /agent-role command (ADR-0012).
     assert.equal(host.injects.length, 3, 'storage, then the tools callback and the command callback')
-    // roster_spawn resolves the tree root through `subagents`, and the
+    // spawn_agent_role resolves the tree root through `subagents`, and the
     // dispatch policy registers a prompt section on `systemPrompt`, so all
     // three names must be injected on the same callback (AGENTS.md 3).
     assert.deepEqual(host.injects[1].names, ['tools', 'subagents', 'systemPrompt'],
@@ -467,7 +467,7 @@ test('apply registers the tools inject and all three tools when exposeAgentTools
     const { scope, tools, prompt } = makeToolsInjectScope()
     const offInject = host.injects[1].fn(scope)
     assert.deepEqual(tools.registered.map((t) => t.name).sort(),
-      ['roster_spawn', 'roster_template_list', 'roster_template_save'])
+      ['roster_template_list', 'roster_template_save', 'spawn_agent_role'])
     assert.equal(prompt.sections.length, 1, 'the dispatch policy is one prompt section')
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'tools-registered')
@@ -476,7 +476,7 @@ test('apply registers the tools inject and all three tools when exposeAgentTools
     // AND the section (reverse of registration — order pinned below).
     assert.equal(typeof offInject, 'function')
     offInject()
-    assert.deepEqual(tools.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'])
+    assert.deepEqual(tools.disposed.sort(), ['roster_template_list', 'roster_template_save', 'spawn_agent_role'])
     assert.deepEqual(prompt.disposed, [policySectionName])
   })
 })
@@ -503,18 +503,18 @@ test('a registration failure writes tools-failed with the error text and rethrow
   })
 })
 
-test('exposeAgentTools false still injects and registers roster_spawn alone', async () => {
+test('exposeAgentTools false still injects and registers spawn_agent_role alone', async () => {
   await withStatusFile(async (file) => {
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
     apply(host.ctx, validConfig({ exposeAgentTools: { get: () => false } }))
     openStorage(host)
-    // The "+" flow depends on roster_spawn, so the callback always runs; the
+    // The "+" flow depends on spawn_agent_role, so the callback always runs; the
     // toggle only removes the authoring pair.
     assert.equal(host.injects.length, 3)
     const { scope, tools } = makeToolsInjectScope()
     host.injects[1].fn(scope)
-    assert.deepEqual(tools.registered.map((t) => t.name), ['roster_spawn'])
+    assert.deepEqual(tools.registered.map((t) => t.name), ['spawn_agent_role'])
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'tools-registered')
     assert.equal(record.detail.authoring, false)
@@ -570,7 +570,7 @@ test('a blank (wrapped) dispatchPolicy registers no section; the tools still reg
     host.injects[1].fn(scope)
     assert.equal(prompt.sections.length, 0, 'a blank policy is the documented "no section" setting')
     assert.deepEqual(tools.registered.map((t) => t.name).sort(),
-      ['roster_spawn', 'roster_template_list', 'roster_template_save'])
+      ['roster_template_list', 'roster_template_save', 'spawn_agent_role'])
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).stage, 'tools-registered')
   })
 })
@@ -594,7 +594,7 @@ test('a failed section registration writes policy-failed with the error text, di
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'policy-failed', 'the failure names its stage')
     assert.equal(record.detail, String(boom), 'with the error text')
-    assert.deepEqual(tools.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'],
+    assert.deepEqual(tools.disposed.sort(), ['roster_template_list', 'roster_template_save', 'spawn_agent_role'],
       'the tools registered before the failure are disposed — no half-registered mount')
   })
 })
@@ -633,7 +633,7 @@ test('a throwing Config getter at the policy gate writes policy-failed, disposes
     const record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'policy-failed', 'the gate read is part of the policy stage, not tools-failed')
     assert.equal(record.detail, String(boom))
-    assert.deepEqual(tools.disposed.sort(), ['roster_spawn', 'roster_template_list', 'roster_template_save'],
+    assert.deepEqual(tools.disposed.sort(), ['roster_template_list', 'roster_template_save', 'spawn_agent_role'],
       'the tools registered before the gate read are disposed')
     assert.equal(prompt.sections.length, 0)
   })
@@ -641,7 +641,7 @@ test('a throwing Config getter at the policy gate writes policy-failed, disposes
 
 // ---------------------------------------------------------------------------
 // The roster catalog: the policy section also names the available templates
-// so the lead can hand a role to roster_spawn before it reaches for a plain
+// so the lead can hand a role to spawn_agent_role before it reaches for a plain
 // `subagent` call. The section text is a SYNCHRONOUS provider (dsh
 // system-prompt src/index.ts:79) while store.all() is async, so the catalog
 // comes from a small cache the mount refreshes in the background.
@@ -729,7 +729,7 @@ test('a blank dispatchPolicy registers no section even when the roster has templ
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(prompt.sections.length, 0, 'the catalog never overrides an explicitly empty policy')
     assert.deepEqual(tools.registered.map((t) => t.name).sort(),
-      ['roster_spawn', 'roster_template_list', 'roster_template_save'])
+      ['roster_template_list', 'roster_template_save', 'spawn_agent_role'])
   })
 })
 
@@ -781,13 +781,13 @@ test('the disposer releases in reverse registration order: section, then list, s
       'section:policy',
       'tool:roster_template_list',
       'tool:roster_template_save',
-      'tool:roster_spawn',
+      'tool:spawn_agent_role',
     ], 'newest registration first — the reverse of the order they were registered in')
   })
 })
 
 // ---------------------------------------------------------------------------
-// roster_spawn — the single creation path (ADR-0011)
+// spawn_agent_role — the single creation path (ADR-0011)
 // ---------------------------------------------------------------------------
 
 /**
@@ -797,16 +797,16 @@ test('the disposer releases in reverse registration order: section, then list, s
  */
 async function spawnToolHarness({ template = { name: 'Researcher', description: 'Finds sources', prompt: 'You research thoroughly.' }, subagents } = {}) {
   const { store } = makeRoster()
-  const service = Object.create(AgentRosterService.prototype)
+  const service = Object.create(RolesService.prototype)
   service.store = store
   const saved = await service.saveTemplate(template)
   const scope = makeToolsScope()
   scope.subagents = subagents ?? makeSubagents()
   registerRosterTools(scope, makeRecordingService(), { store, subagents: scope.subagents })
-  return { tool: toolOf(scope, 'roster_spawn'), store, saved, subagents: scope.subagents }
+  return { tool: toolOf(scope, 'spawn_agent_role'), store, saved, subagents: scope.subagents }
 }
 
-test('roster_spawn resolves a template by exact name and creates the member', async () => {
+test('spawn_agent_role resolves a template by exact name and creates the member', async () => {
   const ctx = await spawnToolHarness()
   const caller = { id: 'root-1', name: 'lead' }
   ctx.subagents.rootOf = () => caller
@@ -828,7 +828,7 @@ test('roster_spawn resolves a template by exact name and creates the member', as
   }, 'standard by default, inherit reported as null, no `reason` key')
 })
 
-test('roster_spawn resolves a template by id and runs the member on the standard model', async () => {
+test('spawn_agent_role resolves a template by id and runs the member on the standard model', async () => {
   const ctx = await spawnToolHarness({
     template: { name: 'Researcher', prompt: 'You research.', standardModel: { provider: 'acme', model: 'strong' } },
   })
@@ -842,32 +842,32 @@ test('roster_spawn resolves a template by id and runs the member on the standard
   })
 })
 
-test('roster_spawn maps an unknown template to model-facing text instead of throwing', async () => {
+test('spawn_agent_role maps an unknown template to model-facing text instead of throwing', async () => {
   const ctx = await spawnToolHarness()
   const out = await ctx.tool.execute({ template: 'Nope' }, { agent: { id: 'root-1', name: 'lead' }, callId: 'c1' })
   assert.match(out, /roster call failed \(roster\/not-found\)/)
   assert.equal(ctx.subagents.calls.startActivation.length, 0, 'nothing spawned')
 })
 
-test('roster_spawn without a calling agent reports misuse, never throws', async () => {
+test('spawn_agent_role without a calling agent reports misuse, never throws', async () => {
   const ctx = await spawnToolHarness()
   const out = await ctx.tool.execute({ template: 'Researcher' }, { callId: 'c1' })
   assert.match(out, /requires a calling agent/)
   assert.equal(ctx.subagents.calls.startActivation.length, 0)
 })
 
-test('roster_spawn is not concurrency-safe; the authoring list tool is', async () => {
+test('spawn_agent_role is not concurrency-safe; the authoring list tool is', async () => {
   const scope = makeToolsScope()
   registerRosterTools(scope, makeRecordingService(), { store: makeRoster().store, subagents: makeSubagents() })
   // A spawn mutates the tree, so it must NOT join a parallel batch (the
   // flag's real shape is a predicate — tools/index.ts).
-  const spawn = toolOf(scope, 'roster_spawn')
+  const spawn = toolOf(scope, 'spawn_agent_role')
   assert.equal(spawn.isConcurrencySafe === undefined || spawn.isConcurrencySafe({}) === false, true)
   assert.equal(toolOf(scope, 'roster_template_list').isConcurrencySafe({}), true)
 })
 
 // ---------------------------------------------------------------------------
-// roster_spawn: the tier argument (ADR-0013)
+// spawn_agent_role: the tier argument (ADR-0013)
 // ---------------------------------------------------------------------------
 
 /** The tier routes the fixtures use (invented provider/model ids). */
@@ -878,10 +878,10 @@ const HIGH = { provider: 'acme', model: 'strong', reasoningEffort: 'max' }
 const tiered = () => spawnToolHarness({ template: { name: 'Researcher', prompt: 'You research.', cheapModel: CHEAP, standardModel: STANDARD, highTierModel: HIGH } })
 const CALLER = { id: 'root-1', name: 'lead' }
 
-test('roster_spawn has no model parameter; tier and reason are the only model inputs', () => {
+test('spawn_agent_role has no model parameter; tier and reason are the only model inputs', () => {
   const scope = makeToolsScope()
   registerRosterTools(scope, makeRecordingService(), { store: makeRoster().store, subagents: makeSubagents() })
-  const spawn = toolOf(scope, 'roster_spawn')
+  const spawn = toolOf(scope, 'spawn_agent_role')
   // defineTool compiles the parameter definitions into one JSON schema
   // ({ type, properties, required }) that the tools library validates with.
   const params = spawn.parameters.properties
@@ -892,7 +892,7 @@ test('roster_spawn has no model parameter; tier and reason are the only model in
     "Give a task to a team member of a configured role template, creating the member when the role has no idle one. The template carries three model tiers — cheap, standard (the default) and high; a tier the template does not configure runs on its standard model (fallback). Choose the tier by the task, following the dispatch policy in your instructions. Escalation basis: (1) every new task starts on the tier the policy assigns; (2) move one tier up only after a rework on the lower tier failed to pass; (3) a task brief that names a tier may start there. The tier follows the task, never the role. `reason` is required with tier high. Once nothing is left but waiting for members, end your turn — the runtime starts your next turn when a member settles; do not poll with wait_agent.")
 })
 
-test('roster_spawn tier high passes the reason-checked tier and reports it', async () => {
+test('spawn_agent_role tier high passes the reason-checked tier and reports it', async () => {
   const ctx = await tiered()
   ctx.subagents.rootOf = () => CALLER
   const out = await ctx.tool.execute(
@@ -912,7 +912,7 @@ test('roster_spawn tier high passes the reason-checked tier and reports it', asy
   }, 'the reason is reported trimmed')
 })
 
-test('roster_spawn tier high without a reason is refused and spawns nothing', async () => {
+test('spawn_agent_role tier high without a reason is refused and spawns nothing', async () => {
   const ctx = await tiered()
   ctx.subagents.rootOf = () => CALLER
   for (const reason of [undefined, '', '   ']) {
@@ -996,7 +996,7 @@ test('a non-string reason is rejected by the real tools library before the tool 
 })
 
 // ---------------------------------------------------------------------------
-// roster_spawn: the high-tier dispatch log (Task 1 store.log + ADR-0013)
+// spawn_agent_role: the high-tier dispatch log (Task 1 store.log + ADR-0013)
 // ---------------------------------------------------------------------------
 
 /**
@@ -1121,7 +1121,7 @@ test('tier standard on an inherit-standard template reports model null and leave
   assert.equal(log.calls.add.length, 0)
 })
 
-test('roster_spawn without a task creates a standby member that settles silently', async () => {
+test('spawn_agent_role without a task creates a standby member that settles silently', async () => {
   const ctx = await spawnToolHarness()
   const caller = { id: 'root-1', name: 'lead' }
   ctx.subagents.rootOf = () => caller
@@ -1132,7 +1132,7 @@ test('roster_spawn without a task creates a standby member that settles silently
   assert.equal(spec.prompt[0].text.includes('Your first task'), false)
 })
 
-test('apply registers the /roster command on its own inject callback (commands + subagents)', async () => {
+test('apply registers the /agent-role command on its own inject callback (commands + subagents)', async () => {
   await withStatusFile(async (file) => {
     const host = makeFakeHost()
     setServiceFactoryForTests(() => makeRecordingService())
@@ -1154,7 +1154,7 @@ test('apply registers the /roster command on its own inject callback (commands +
       },
     }
     const off = callback.fn(strictScope(scope))
-    assert.deepEqual(registered.map((definition) => definition.name), ['roster'])
+    assert.deepEqual(registered.map((definition) => definition.name), ['agent-role'])
     assert.equal(typeof off, 'function')
     let record = JSON.parse(readFileSync(file, 'utf8'))
     assert.equal(record.stage, 'command-registered', 'the stage names what mounted')
