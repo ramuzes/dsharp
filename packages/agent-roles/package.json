@@ -1,0 +1,72 @@
+{
+  "name": "dsh-agent-roles",
+  "version": "0.7.0",
+  "description": "A profile-wide roster of role templates with one-click team building: the \"+\" menu creates the member through the /agent-role command (recorded like /compact: no message in the conversation, no turn of the lead) and the member stands by until given work. Template prompt frozen; the lead names a cost tier (cheap / standard / high, resolved from the template with a fallback to its standard model) under a configurable dispatch policy; an idle member of a role is reused for its next task. The dialog can override the model per spawn. Includes spawn_agent_role / roster_template_save / roster_template_list agent tools and an Agent Template manager in Settings. Ships the Agent Template preset (the standard preset plus a compaction companion), so a template with compact-on-reuse hands a reused member a summary of its earlier history instead of the full record.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./compact": "./compact.js"
+  },
+  "files": [
+    "README.md",
+    "client.js",
+    "compact.js",
+    "cordis.patch.yml",
+    "docs",
+    "icon.svg",
+    "index.js",
+    "lib",
+    "locale"
+  ],
+  "scripts": {
+    "test": "node --test \"tests/*.spec.js\"",
+    "gen-preset": "node scripts/gen-preset.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-commands",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "^0.2.2-rc.5"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-compaction": "*",
+    "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-storage-domain": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-typert-protocol": "*",
+    "@deepseek-ai/schemastery": "*",
+    "zod": "*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-invariants": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-llm": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-scope": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-session": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-storage": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-timeout": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-tools": "0.0.1-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.1",
+    "@deepseek-ai/schemastery": "*",
+    "react": "^18.3.1",
+    "react-test-renderer": "^18.3.1",
+    "zod": "4.6.7"
+  }
+}
