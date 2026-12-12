@@ -3,25 +3,25 @@
   "title": "dsharp plugins",
   "plugins": [
     {
-      "name": "dsh-agent-roster",
+      "name": "dsh-agent-roles",
       "title": {
-        "en": "Agent roster",
-        "zh": "角色花名册"
+        "en": "Agent Template",
+        "zh": "Agent Template"
       },
       "description": {
-        "en": "A profile-wide roster of role templates with one-click team building: a \"+\"-menu flow that creates the member through the /roster command — recorded like /compact, with no message in the conversation and no turn of the lead — and the member stands by until given work (template prompt frozen; the model defaults to the template's and can be overridden per spawn). Includes roster_template_save / roster_template_list agent tools and an Agent roster manager in Settings. Members are ordinary subagents.",
-        "zh": "一份全 profile 共用的角色模板库，把组建团队变成一键操作：“+”菜单通过 /roster 命令创建成员——会话记录与 /compact 相同，不在对话里留下消息，也不占用 lead 的一轮——成员创建后待命等待派活（模板指令冻结；模型默认取模板配置，可在生成时单独覆盖）。附带 roster_template_save / roster_template_list 工具，以及设置页的角色花名册管理。成员就是普通子代理。"
+        "en": "A profile-wide roster of role templates with one-click team building: a \"+\"-menu flow that creates the member through the /agent-role command — recorded like /compact, with no message in the conversation and no turn of the lead — and the member stands by until given work (template prompt frozen; the model defaults to the template's and can be overridden per spawn). Includes roster_template_save / roster_template_list agent tools and an Agent Template manager in Settings. Members are ordinary subagents.",
+        "zh": "一份全 profile 共用的角色模板库（Agent Template），把组建团队变成一键操作：“+”菜单通过 /agent-role 命令创建成员——会话记录与 /compact 相同，不在对话里留下消息，也不占用 lead 的一轮——成员创建后待命等待派活（模板指令冻结；模型默认取模板配置，可在生成时单独覆盖）。附带 roster_template_save / roster_template_list 工具，以及设置页的 Agent Template 管理。成员就是普通子代理。"
       },
-      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8IS0tIGRzaC1hZ2VudC1yb3N0ZXI6IGEgcm9zdGVyIGNhcmQgb2YgbWVtYmVyIHJvd3Mgd2l0aCBhICIrIiBhZGQgYmFkZ2UgLS0+CiAgPHJlY3QgeD0iOCIgeT0iMTAiIHdpZHRoPSI0MCIgaGVpZ2h0PSI0NCIgcng9IjYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSI0IiAvPgogIDxjaXJjbGUgY3g9IjE3IiBjeT0iMjIiIHI9IjMiIGZpbGw9IiMxYjllNzciIC8+CiAgPGxpbmUgeDE9IjI1IiB5MT0iMjIiIHgyPSI0MCIgeTI9IjIyIiBzdHJva2U9IiMxYjllNzciIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiAvPgogIDxjaXJjbGUgY3g9IjE3IiBjeT0iMzIiIHI9IjMiIGZpbGw9IiMxYjllNzciIC8+CiAgPGxpbmUgeDE9IjI1IiB5MT0iMzIiIHgyPSI0MCIgeTI9IjMyIiBzdHJva2U9IiMxYjllNzciIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiAvPgogIDxjaXJjbGUgY3g9IjE3IiBjeT0iNDIiIHI9IjMiIGZpbGw9IiMxYjllNzciIC8+CiAgPGxpbmUgeDE9IjI1IiB5MT0iNDIiIHgyPSIzNCIgeTI9IjQyIiBzdHJva2U9IiMxYjllNzciIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiAvPgogIDxjaXJjbGUgY3g9IjUwIiBjeT0iNDgiIHI9IjkiIGZpbGw9IiMxYjllNzciIC8+CiAgPGxpbmUgeDE9IjQ2IiB5MT0iNDgiIHgyPSI1NCIgeTI9IjQ4IiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiAvPgogIDxsaW5lIHgxPSI1MCIgeTE9IjQ0IiB4Mj0iNTAiIHkyPSI1MiIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgLz4KPC9zdmc+Cg==",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8IS0tIGRzaC1hZ2VudC1yb2xlczogYSByb3N0ZXIgY2FyZCBvZiBtZW1iZXIgcm93cyB3aXRoIGEgIisiIGFkZCBiYWRnZSAtLT4KICA8cmVjdCB4PSI4IiB5PSIxMCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjQ0IiByeD0iNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMWI5ZTc3IiBzdHJva2Utd2lkdGg9IjQiIC8+CiAgPGNpcmNsZSBjeD0iMTciIGN5PSIyMiIgcj0iMyIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iMjUiIHkxPSIyMiIgeDI9IjQwIiB5Mj0iMjIiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGNpcmNsZSBjeD0iMTciIGN5PSIzMiIgcj0iMyIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iMjUiIHkxPSIzMiIgeDI9IjQwIiB5Mj0iMzIiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGNpcmNsZSBjeD0iMTciIGN5PSI0MiIgcj0iMyIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iMjUiIHkxPSI0MiIgeDI9IjM0IiB5Mj0iNDIiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGNpcmNsZSBjeD0iNTAiIGN5PSI0OCIgcj0iOSIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iNDYiIHkxPSI0OCIgeDI9IjU0IiB5Mj0iNDgiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGxpbmUgeDE9IjUwIiB5MT0iNDQiIHgyPSI1MCIgeTI9IjUyIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiAvPgo8L3N2Zz4K",
       "versions": [
         {
-          "version": "0.4.0",
-          "publishTimestamp": 1796891500,
+          "version": "0.7.0",
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
-            "path": "packages/agent-roster"
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "path": "packages/agent-roles"
           },
           "engines": {
             "dsh": "^0.2.2-rc.5"
@@ -43,11 +43,11 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1796891500,
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
             "path": "packages/airboard"
           }
         }
@@ -67,11 +67,11 @@
       "versions": [
         {
           "version": "0.2.1",
-          "publishTimestamp": 1796891500,
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
             "path": "packages/chrome-cdp"
           }
         }
@@ -91,11 +91,11 @@
       "versions": [
         {
           "version": "0.1.7",
-          "publishTimestamp": 1796891500,
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
             "path": "packages/engram"
           },
           "engines": {
@@ -117,13 +117,16 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8IS0tIGRzaC1mZWlzaHUtZ2F0ZXdheSBpY29uOiBhIEZlaXNodS1ibHVlIGNoYXQgYnViYmxlIGNhcnJ5aW5nIGEgcGx1ZywKICAgICAgIGRyYXduIGFzIG9yaWdpbmFsIGFydHdvcmsgZm9yIHRoaXMgcGx1Z2luLiAtLT4KICA8cGF0aCBkPSJNMzIgOEMxOC43IDggOCAxNi45NSA4IDI4YzAgNi40IDMuNiAxMi4xIDkuMiAxNS43LS41IDIuOS0xLjkgNS41LTQgNy42LS42LjYtLjEgMS42LjcgMS41IDUtLjcgOS4zLTIuNyAxMi40LTUuMiAxLjguMyAzLjcuNCA1LjcuNCAxMy4zIDAgMjQtOC45NSAyNC0yMFM0NS4zIDggMzIgOHoiCiAgICAgICAgZmlsbD0iIzMzNzBmZiIvPgogIDxnIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIGZpbGw9Im5vbmUiPgogICAgPHBhdGggZD0iTTI0IDIydjEwTTQwIDIydjEwIi8+CiAgICA8cGF0aCBkPSJNMjAgMjdoOE0zNiAyN2g4TTI0IDM2YzIuNyAzLjUgNS4zIDUuMiA4IDUuMnM1LjMtMS43IDgtNS4yIi8+CiAgPC9nPgo8L3N2Zz4K",
       "versions": [
         {
-          "version": "0.1.3",
-          "publishTimestamp": 1796891500,
+          "version": "0.2.1",
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
             "path": "packages/feishu-gateway"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.4"
           }
         }
       ]
@@ -142,11 +145,11 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1796891500,
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
             "path": "packages/gitlab"
           }
         }
@@ -165,11 +168,11 @@
       "versions": [
         {
           "version": "0.2.3",
-          "publishTimestamp": 1796891500,
+          "publishTimestamp": 1797040942,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "06fabe8d829b4d41e0fed8b6d0f0566176a6245d",
+            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
             "path": "packages/workspace-env"
           }
         }
