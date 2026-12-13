@@ -15,16 +15,16 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8IS0tIGRzaC1hZ2VudC1yb2xlczogYSByb3N0ZXIgY2FyZCBvZiBtZW1iZXIgcm93cyB3aXRoIGEgIisiIGFkZCBiYWRnZSAtLT4KICA8cmVjdCB4PSI4IiB5PSIxMCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjQ0IiByeD0iNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMWI5ZTc3IiBzdHJva2Utd2lkdGg9IjQiIC8+CiAgPGNpcmNsZSBjeD0iMTciIGN5PSIyMiIgcj0iMyIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iMjUiIHkxPSIyMiIgeDI9IjQwIiB5Mj0iMjIiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGNpcmNsZSBjeD0iMTciIGN5PSIzMiIgcj0iMyIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iMjUiIHkxPSIzMiIgeDI9IjQwIiB5Mj0iMzIiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGNpcmNsZSBjeD0iMTciIGN5PSI0MiIgcj0iMyIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iMjUiIHkxPSI0MiIgeDI9IjM0IiB5Mj0iNDIiIHN0cm9rZT0iIzFiOWU3NyIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGNpcmNsZSBjeD0iNTAiIGN5PSI0OCIgcj0iOSIgZmlsbD0iIzFiOWU3NyIgLz4KICA8bGluZSB4MT0iNDYiIHkxPSI0OCIgeDI9IjU0IiB5Mj0iNDgiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+CiAgPGxpbmUgeDE9IjUwIiB5MT0iNDQiIHgyPSI1MCIgeTI9IjUyIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiAvPgo8L3N2Zz4K",
       "versions": [
         {
-          "version": "0.7.0",
-          "publishTimestamp": 1797040942,
+          "version": "0.7.1",
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/agent-roles"
           },
           "engines": {
-            "dsh": "^0.2.2-rc.5"
+            "dsh": "^0.3.0-rc.1"
           }
         }
       ]
@@ -43,11 +43,11 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1797040942,
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/airboard"
           }
         }
@@ -67,11 +67,11 @@
       "versions": [
         {
           "version": "0.2.1",
-          "publishTimestamp": 1797040942,
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/chrome-cdp"
           }
         }
@@ -90,16 +90,16 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIxLjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+CiAgPCEtLSBvcmlnaW5hbCBhcnR3b3JrOiBhIG1lbW9yeSBub2RlIGdyYXBoIOKAlCBvbmUgaHViIG5ldXJvbiB3aXRoIGxpbmtlZCBzYXRlbGxpdGVzIC0tPgogIDxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjMuNCIvPgogIDxjaXJjbGUgY3g9IjQuNSIgY3k9IjYiIHI9IjEuNyIvPgogIDxjaXJjbGUgY3g9IjE5LjUiIGN5PSI2IiByPSIxLjciLz4KICA8Y2lyY2xlIGN4PSI0LjUiIGN5PSIxOCIgcj0iMS43Ii8+CiAgPGNpcmNsZSBjeD0iMTkuNSIgY3k9IjE4IiByPSIxLjciLz4KICA8cGF0aCBkPSJNNS45IDcuMSA5LjUgOS45TTE4LjEgNy4xIDE0LjUgOS45TTUuOSAxNi45IDkuNSAxNC4xTTE4LjEgMTYuOSAxNC41IDE0LjEiLz4KPC9zdmc+Cg==",
       "versions": [
         {
-          "version": "0.1.7",
-          "publishTimestamp": 1797040942,
+          "version": "0.1.8",
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/engram"
           },
           "engines": {
-            "dsh": "^0.2.2-rc.5"
+            "dsh": "^0.3.0-rc.1"
           }
         }
       ]
@@ -117,16 +117,16 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8IS0tIGRzaC1mZWlzaHUtZ2F0ZXdheSBpY29uOiBhIEZlaXNodS1ibHVlIGNoYXQgYnViYmxlIGNhcnJ5aW5nIGEgcGx1ZywKICAgICAgIGRyYXduIGFzIG9yaWdpbmFsIGFydHdvcmsgZm9yIHRoaXMgcGx1Z2luLiAtLT4KICA8cGF0aCBkPSJNMzIgOEMxOC43IDggOCAxNi45NSA4IDI4YzAgNi40IDMuNiAxMi4xIDkuMiAxNS43LS41IDIuOS0xLjkgNS41LTQgNy42LS42LjYtLjEgMS42LjcgMS41IDUtLjcgOS4zLTIuNyAxMi40LTUuMiAxLjguMyAzLjcuNCA1LjcuNCAxMy4zIDAgMjQtOC45NSAyNC0yMFM0NS4zIDggMzIgOHoiCiAgICAgICAgZmlsbD0iIzMzNzBmZiIvPgogIDxnIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIGZpbGw9Im5vbmUiPgogICAgPHBhdGggZD0iTTI0IDIydjEwTTQwIDIydjEwIi8+CiAgICA8cGF0aCBkPSJNMjAgMjdoOE0zNiAyN2g4TTI0IDM2YzIuNyAzLjUgNS4zIDUuMiA4IDUuMnM1LjMtMS43IDgtNS4yIi8+CiAgPC9nPgo8L3N2Zz4K",
       "versions": [
         {
-          "version": "0.2.1",
-          "publishTimestamp": 1797040942,
+          "version": "0.2.2",
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/feishu-gateway"
           },
           "engines": {
-            "dsh": "^0.2.3-alpha.4"
+            "dsh": "^0.3.0-rc.1"
           }
         }
       ]
@@ -145,11 +145,11 @@
       "versions": [
         {
           "version": "0.3.0",
-          "publishTimestamp": 1797040942,
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/gitlab"
           }
         }
@@ -168,11 +168,11 @@
       "versions": [
         {
           "version": "0.2.3",
-          "publishTimestamp": 1797040942,
+          "publishTimestamp": 1797132504,
           "source": {
             "type": "git",
             "url": "https://github.com/ramuzes/dsharp",
-            "commit": "49fd299775f232a1bede6a4bf312567bc5bb981a",
+            "commit": "d37e566531d8f2900c50864912cf45b0e446de09",
             "path": "packages/workspace-env"
           }
         }
