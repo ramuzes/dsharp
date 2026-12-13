@@ -201,7 +201,7 @@ export function apply(ctx, config) {
     reportError(ctx, `feishu-gateway: diagnostics service failed to register: ${String(error)}`)
   }
   // Inject ONLY what the driver consumes. `llm` was removed in the audit
-  // pass: model listing goes through sessionController.modelCatalog, and a
+  // pass: model listing goes through optional modelController.catalog, and a
   // stale llm entry kept the plugin inactive in profiles without an llm
   // service. `agents` stays: read-only registry lookups (isRunning, status,
   // list liveness markers).

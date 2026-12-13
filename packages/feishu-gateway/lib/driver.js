@@ -231,7 +231,7 @@ export class GatewayDriver {
       // Real API returns SessionListValue { items: SessionSummary[] } — a
       // bare-array assumption made summaries.map throw and (through the
       // loader's error path) killed the whole host.
-      const value = await this.ctx.sessionController.list({})
+      const value = await this.ctx.sessionController.list({}, new AbortController().signal)
       summaries = Array.isArray(value) ? value : (value?.items ?? [])
     } catch { /* degrade to query headers below */ }
     const byId = new Map(summaries.map(s => [s.sessionId, s]))
