@@ -2,7 +2,7 @@
 # script, not this file. Two declarations: the Host row, then the Agent
 # Template preset (the shipped `standard` preset restated from the installed
 # dsh, plus the package's preset entry inside its compaction group).
-# dsh-agent-roles 0.7.0.
+# dsh-agent-roles 0.7.1.
 # dsh-agent-roles bundle layer: one row mounting the Host half (apply()
 # scaffold — apply() writes its boot stages; the store, the roles
 # template-CRUD remote, the spawn_agent_role tool and the authoring tools all

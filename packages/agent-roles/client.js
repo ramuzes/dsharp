@@ -47,13 +47,13 @@
  *   through the sanctioned optional lookup `ctx.get('remote.roles')`;
  *   property access on a non-injected remote THROWS in cordis (the engram
  *   0.1.2 incident), so every read goes through the try/lookup helper.
- * - `remote.session.modelCatalog()` — host `@Remote('modelCatalog')`
- *   (packages/api/session-controller/src/index.ts:317-318), no arguments,
+ * - `remote.models.catalog()` — host `modelController` `@Remote catalog()`
+ *   (packages/api/settings-controller/src/models.ts), no arguments,
  *   RemoteResult over ModelCatalog `{ default, routableProviders, groups:
  *   [{ id, name, models: [{ id, name, reasoning?: { efforts: [{ id, name }],
- *   defaultEffort } }] }], failures }` (types.ts:103-135). Consumed through
- *   the optional `remote.session` face exactly as the Web GUI's own selector
- *   does (packages/client/ui-model-selection/src/client/catalog.ts:56).
+ *   defaultEffort } }] }], failures }` (models-remote migration in dsh 0.3.0).
+ *   Consumed through the optional `remote.models` face exactly as the Web
+ *   GUI's own selector does (packages/client/ui-model-selection/src/client/catalog.ts:57).
  * - `remote.agentTeams.setEnabled(sessionId, enabled)` — the generated face's
  *   ONLY client method (usage precedent packages/client/ui-agent-team/src/
  *   client/mount.ts:41-45; the face answers RemoteResult, value undefined).
@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Optional lookup of one client service by name — `remote.roles`
-     * (our mounted namespace), `remote.session` (the model catalog), and
+     * (our mounted namespace), `remote.models` (the model catalog), and
      * `sessions` (the session object layer the `/agent-role` command line is
      * admitted through). Try-guarded ctx.get: undefined when the service is absent on
      * this host, so every consumer degrades instead of throwing.
@@ -380,7 +380,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The Host model catalog as flat selector rows, loaded once per consumer
-     * (modal open / card form mount). The session face may be absent or fail
+     * (modal open / card form mount). The models face may be absent or fail
      * (older host, provider outage): rows degrade to [] — callers offer the
      * default entry only and never block on the catalog.
      * @returns {{ rows: Array<object> }} the flat rows (`key` is the JSON
@@ -389,13 +389,13 @@ window.__ModuleLoader__.load({
     function useModelRows() {
       const [catalog, setCatalog] = React.useState({ phase: 'loading' })
       React.useEffect(() => {
-        const face = optService('remote.session')
-        if (face?.modelCatalog === undefined) {
+        const face = optService('remote.models')
+        if (face?.catalog === undefined) {
           setCatalog({ phase: 'degraded' })
           return undefined
         }
         let alive = true
-        settle(face.modelCatalog()).then(
+        settle(face.catalog()).then(
           (value) => { if (alive) setCatalog(Array.isArray(value?.groups) ? { phase: 'ready', value } : { phase: 'degraded' }) },
           () => { if (alive) setCatalog({ phase: 'degraded' }) },
         )

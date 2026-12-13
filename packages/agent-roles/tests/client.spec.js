@@ -470,7 +470,7 @@ async function typeInto(view, marker, value) {
   await view.interact(() => { field.props.onChange({ target: { value } }) })
 }
 
-/** The model catalog face (remote.session.modelCatalog shape). */
+/** The model catalog face (remote.models.catalog shape, dsh 0.3.0+). */
 const CATALOG = {
   groups: [
     { id: 'acme', name: 'Acme', models: [
@@ -558,7 +558,7 @@ test('run(session) opens the modal through the overlay seat and cancel closes it
 /** Templates carrying standard models, so an override has something to beat. */
 const ROUTED_RESEARCHER = { ...TEMPLATES[0], standardModel: { provider: 'acme', model: 'strong', reasoningEffort: 'high' } }
 const ROUTED_SCOUT = { ...TEMPLATES[1], name: 'Scout', standardModel: { provider: 'acme', model: 'scout-1' } }
-const withCatalog = { session: { modelCatalog: catalogFace } }
+const withCatalog = { models: { catalog: catalogFace } }
 const serving = (...templates) => healthyRoster({ listTemplates: async () => ({ ok: true, value: templates }) })
 const STRONG = JSON.stringify(['acme', 'strong'])
 const CHEAP = JSON.stringify(['acme', 'cheap'])
@@ -908,7 +908,7 @@ function tierTrigger(view, marker) {
 const effortTriggerIn = (row) => find(row, (node) => node.props?.['data-agent-roster-effort'] !== undefined)
 
 test('the add form renders three tier rows in the order cheap, standard, high', async () => {
-  const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
+  const view = await mountSection({ extras: { models: { catalog: catalogFace } } })
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
   const rows = tierRows(view)
@@ -999,7 +999,7 @@ test('edit prefills the shared fields and saves through saveTemplate with the id
 })
 
 test('the standard-model picker offers the catalog through the host dropdown and sends a ModelRef', async () => {
-  const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
+  const view = await mountSection({ extras: { models: { catalog: catalogFace } } })
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
   await typeInto(view, 'data-agent-roster-role-name', 'Market Scout')
@@ -1027,7 +1027,7 @@ test('a template standardModel prefills the editor losslessly even without a cat
 })
 
 test('in one tier row the model trigger and the effort trigger are siblings under the marked row element', async () => {
-  const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
+  const view = await mountSection({ extras: { models: { catalog: catalogFace } } })
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
   const standard = tierRows(view).find((row) => row.props['data-agent-roster-tier'] === 'standard')
@@ -1062,7 +1062,7 @@ test('editing a template with a stored standard model and effort shows both, and
   const stored = { provider: 'acme', model: 'strong', reasoningEffort: 'low' }
   const view = await mountSection({
     roster: healthyRoster({ listTemplates: async () => ({ ok: true, value: [{ ...TEMPLATES[0], standardModel: stored }] }) }),
-    extras: { session: { modelCatalog: catalogFace } },
+    extras: { models: { catalog: catalogFace } },
   })
   const edit = find(view.vdom, (node) => node.props?.['data-agent-roster-row-edit'] !== undefined)
   await view.interact(() => { edit.props.onClick() })
@@ -1372,7 +1372,7 @@ const USE_LOG = [
 ]
 
 test('the form saves the cheap and high-tier models and the reuse policy', async () => {
-  const view = await mountSection({ extras: { session: { modelCatalog: catalogFace } } })
+  const view = await mountSection({ extras: { models: { catalog: catalogFace } } })
   const add = find(view.vdom, (node) => node.props?.['data-agent-roster-card-add'] !== undefined)
   await view.interact(() => { add.props.onClick() })
   await typeInto(view, 'data-agent-roster-role-name', 'Market Scout')
@@ -1527,4 +1527,16 @@ test('the tier labels, the default-entry labels, and the reuse labels read as re
       assert.equal(dict[dead], undefined, `${dead} is removed`)
     }
   }
+})
+
+test('model catalog reads remote.models.catalog and ignores removed remote.session.modelCatalog', async () => {
+  let legacyCalled = false
+  const view = await openModal({
+    extras: { session: { modelCatalog: () => { legacyCalled = true; return catalogFace() } } },
+  })
+  const trigger = modelTrigger(view)
+  await view.interact(() => { trigger.props.onClick() })
+  const options = findAll(view.vdom, (node) => node.props?.['data-agent-roster-menu-option'] !== undefined)
+  assert.equal(legacyCalled, false, 'never calls removed remote.session.modelCatalog')
+  assert.deepEqual(options.map((node) => node.props['data-agent-roster-menu-option']), [''], 'degrades to inherit-only without remote.models')
 })
