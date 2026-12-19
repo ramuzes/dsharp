@@ -18,7 +18,7 @@
  * endpoint/channel/headless/browser/toolCallTimeoutMs) are bound at
  * activation and apply after plugin reload.
  */
-import { buildSpawn, READ_ONLY_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, EXECUTABLE_PATH_ENV, WSL_BRIDGE_MODE, serverVersion } from './servers.js'
+import { buildSpawn, READ_ONLY_BY_SERVER, AUTO_APPROVE_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, EXECUTABLE_PATH_ENV, WSL_BRIDGE_MODE, serverVersion } from './servers.js'
 import { registerApprovalGate } from './gate.js'
 import { registerStatus } from './status.js'
 import { mountPerSession } from './mount.js'
@@ -71,6 +71,11 @@ export function wireChromeCdp(ctx, config, deps = {}) {
     const list = readVolatile(config.readOnlyTools, undefined)
     return Array.isArray(list) && list.length > 0 ? list : [...READ_ONLY_BY_SERVER[structural.server]]
   }
+  // Same contract for the routine-interaction list (ADR-0018).
+  const resolveAutoApprove = () => {
+    const list = readVolatile(config.autoApproveTools, undefined)
+    return Array.isArray(list) && list.length > 0 ? list : [...AUTO_APPROVE_BY_SERVER[structural.server]]
+  }
   // Volatile dict fields wrap their VALUES as references too - JSON shows
   // strings while schemastery sees objects (deep-wrapped env rejected the
   // mcp-client Config once already). Unwrap per entry.
@@ -117,6 +122,7 @@ export function wireChromeCdp(ctx, config, deps = {}) {
   const getSettings = () => ({
     policy: readVolatile(config.approvalPolicy, 'sensitive'),
     readOnlyTools: resolveList(),
+    autoApproveTools: resolveAutoApprove(),
   })
   registerApprovalGate(ctx, getSettings)
   const getState = () => {
@@ -130,6 +136,7 @@ export function wireChromeCdp(ctx, config, deps = {}) {
       ...(structural.server === 'chrome-devtools' ? { channel: structural.channel ?? 'stable' } : {}),
       approvalPolicy: settings.policy,
       readOnlyToolCount: settings.readOnlyTools.length,
+      autoApproveToolCount: settings.autoApproveTools.length,
       serverVersion: serverVersion(structural.server),
       serverEntry: spawn.args[0],
       exclusive: true,

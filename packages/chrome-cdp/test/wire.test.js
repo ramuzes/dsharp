@@ -74,11 +74,14 @@ test('gate reads policy and per-server list live from the config', async () => {
   wireChromeCdp(ctx, cfg, { mountPerSession: () => {} })
   const gate = calls.events['tools/pre-execute'][0].fn
   const next = async () => ({ kind: 'allow' })
-  // playwright default list: browser_snapshot allowed, click asks
+  // playwright defaults: browser_snapshot is read-only and browser_click is
+  // routine interaction (ADR-0018), so both pass; navigation is the consent
+  // point and asks.
   assert.deepEqual(await gate({ name: TOOL_PREFIX + 'browser_snapshot' }, next), { kind: 'allow' })
-  assert.equal((await gate({ name: TOOL_PREFIX + 'browser_click' }, next)).kind, 'ask')
-  cfg.readOnlyTools = ['browser_click'] // wholesale replace, live
   assert.deepEqual(await gate({ name: TOOL_PREFIX + 'browser_click' }, next), { kind: 'allow' })
+  assert.equal((await gate({ name: TOOL_PREFIX + 'browser_navigate' }, next)).kind, 'ask')
+  cfg.readOnlyTools = ['browser_navigate'] // wholesale replace, live
+  assert.deepEqual(await gate({ name: TOOL_PREFIX + 'browser_navigate' }, next), { kind: 'allow' })
   cfg.approvalPolicy = 'none'
   assert.deepEqual(await gate({ name: TOOL_PREFIX + 'navigate_page' }, next), { kind: 'allow' })
 })
@@ -166,4 +169,46 @@ test('empty readOnlyTools uses the server defaults; explicit replaces wholesale'
   return gate({ name: TOOL_PREFIX + 'browser_snapshot' }, next).then((r) => {
     assert.equal(r.kind, 'ask', 'snapshot not in the replaced list -> asks')
   })
+})
+
+test('sensitive gate: routine interaction passes by default, navigation still asks (playwright)', async () => {
+  const { ctx, calls } = makeCtx()
+  wireChromeCdp(ctx, { ...baseConfig, mode: 'extension', endpoint: undefined }, { mountPerSession: () => {} })
+  const gate = calls.events['tools/pre-execute'][0].fn
+  let delegated = 0
+  const counting = async () => { delegated++; return { kind: 'allow' } }
+  // Read-only and auto-approved tools reach the tool itself.
+  for (const tool of ['browser_snapshot', 'browser_console_messages', 'browser_find', 'browser_click', 'browser_hover', 'browser_type', 'browser_press_key', 'browser_tabs']) {
+    assert.deepEqual(await gate({ name: TOOL_PREFIX + tool }, counting), { kind: 'allow' }, tool)
+  }
+  assert.equal(delegated, 8)
+  // The consent point and the powerful tools keep asking.
+  for (const tool of ['browser_navigate', 'browser_navigate_back', 'browser_evaluate', 'browser_run_code_unsafe', 'browser_file_upload', 'browser_handle_dialog']) {
+    assert.equal((await gate({ name: TOOL_PREFIX + tool }, counting)).kind, 'ask', tool)
+  }
+})
+
+test('autoApproveTools: empty uses the engine default, a non-empty list replaces it wholesale', async () => {
+  const next = async () => ({ kind: 'allow' })
+  const empty = makeCtx()
+  wireChromeCdp(empty.ctx, { ...baseConfig, mode: 'extension', endpoint: undefined, autoApproveTools: [] }, { mountPerSession: () => {} })
+  assert.equal((await empty.calls.events['tools/pre-execute'][0].fn({ name: TOOL_PREFIX + 'browser_click' }, next)).kind, 'allow')
+
+  const custom = makeCtx()
+  wireChromeCdp(custom.ctx, { ...baseConfig, mode: 'extension', endpoint: undefined, autoApproveTools: ['browser_navigate'] }, { mountPerSession: () => {} })
+  const gate = custom.calls.events['tools/pre-execute'][0].fn
+  assert.equal((await gate({ name: TOOL_PREFIX + 'browser_navigate' }, next)).kind, 'allow', 'the explicit list applies')
+  assert.equal((await gate({ name: TOOL_PREFIX + 'browser_click' }, next)).kind, 'ask', 'and replaces the default instead of adding to it')
+})
+
+test('each engine gets its own auto-approve list, and the policy all overrides it', async () => {
+  const next = async () => ({ kind: 'allow' })
+  const devtools = makeCtx()
+  wireChromeCdp(devtools.ctx, { ...baseConfig, server: 'chrome-devtools', mode: 'auto', endpoint: undefined }, { mountPerSession: () => {} })
+  const gate = devtools.calls.events['tools/pre-execute'][0].fn
+  assert.equal((await gate({ name: TOOL_PREFIX + 'click' }, next)).kind, 'allow')
+  assert.equal((await gate({ name: TOOL_PREFIX + 'navigate_page' }, next)).kind, 'ask')
+  const strict = makeCtx()
+  wireChromeCdp(strict.ctx, { ...baseConfig, mode: 'extension', endpoint: undefined, approvalPolicy: 'all' }, { mountPerSession: () => {} })
+  assert.equal((await strict.calls.events['tools/pre-execute'][0].fn({ name: TOOL_PREFIX + 'browser_click' }, next)).kind, 'ask')
 })

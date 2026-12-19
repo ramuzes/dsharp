@@ -1,6 +1,28 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideApproval, registerApprovalGate, DEFAULT_READ_ONLY_TOOLS, TOOL_PREFIX, APPROVAL_POLICIES } from '../lib/gate.js'
+import { decideApproval, registerApprovalGate, DEFAULT_READ_ONLY_TOOLS, DEFAULT_AUTO_APPROVE_TOOLS, TOOL_PREFIX, APPROVAL_POLICIES } from '../lib/gate.js'
+import { READ_ONLY_BY_SERVER, AUTO_APPROVE_BY_SERVER } from '../lib/servers.js'
+
+test('sensitive policy: auto-approve tools pass without asking', () => {
+  const s = { policy: 'sensitive', readOnlyTools: DEFAULT_READ_ONLY_TOOLS, autoApproveTools: ['click', 'hover'] }
+  assert.deepEqual(decideApproval(s, TOOL_PREFIX + 'click'), { kind: 'allow' })
+  assert.deepEqual(decideApproval(s, TOOL_PREFIX + 'hover'), { kind: 'allow' })
+  // Navigation stays the consent point, and code execution keeps asking.
+  assert.equal(decideApproval(s, TOOL_PREFIX + 'navigate_page').kind, 'ask')
+  assert.equal(decideApproval(s, TOOL_PREFIX + 'evaluate_script').kind, 'ask')
+})
+
+test('auto-approve is scoped to the sensitive policy; all still asks for everything', () => {
+  const s = { policy: 'all', readOnlyTools: DEFAULT_READ_ONLY_TOOLS, autoApproveTools: DEFAULT_AUTO_APPROVE_TOOLS }
+  assert.equal(decideApproval(s, TOOL_PREFIX + 'click').kind, 'ask')
+})
+
+test('an absent or empty auto-approve list approves nothing extra', () => {
+  for (const autoApproveTools of [undefined, []]) {
+    const s = { policy: 'sensitive', readOnlyTools: DEFAULT_READ_ONLY_TOOLS, autoApproveTools }
+    assert.equal(decideApproval(s, TOOL_PREFIX + 'click').kind, 'ask')
+  }
+})
 
 test('sensitive policy: read-only tools pass, others ask', () => {
   const s = { policy: 'sensitive', readOnlyTools: DEFAULT_READ_ONLY_TOOLS }
@@ -84,4 +106,9 @@ test('default read-only list matches the documented surface', () => {
   assert.ok(!DEFAULT_READ_ONLY_TOOLS.includes('navigate_page'))
   assert.equal(new Set(DEFAULT_READ_ONLY_TOOLS).size, DEFAULT_READ_ONLY_TOOLS.length)
   assert.deepEqual([...APPROVAL_POLICIES], ['sensitive', 'all', 'none'])
+  // The gate's chrome-devtools constants and the per-server descriptor must
+  // not drift apart: two copies of one list is how list_console_messages
+  // survived in both after the tool was renamed upstream.
+  assert.deepEqual([...DEFAULT_AUTO_APPROVE_TOOLS].sort(), [...AUTO_APPROVE_BY_SERVER['chrome-devtools']].sort())
+  assert.deepEqual([...DEFAULT_READ_ONLY_TOOLS].sort(), [...READ_ONLY_BY_SERVER['chrome-devtools']].sort())
 })

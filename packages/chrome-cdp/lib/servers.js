@@ -56,14 +56,19 @@ const ENTRIES = {
   'chrome-devtools': { spec: 'chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js', join: '' },
 }
 
-/** Observation-only tools per server; everything else is a sensitive action. */
+/**
+ * Observation-only tools per server: under the sensitive policy these never
+ * ask. Names are the engines' real tool names (a stale name silently turns a
+ * read-only tool back into an approval prompt - test/servers.test.js checks
+ * every entry against the installed engine's sources).
+ */
 export const READ_ONLY_BY_SERVER = Object.freeze({
   playwright: Object.freeze([
-    'browser_snapshot', 'browser_console', 'browser_network_requests',
+    'browser_snapshot', 'browser_console_messages', 'browser_network_requests', 'browser_find',
     'browser_take_screenshot', 'browser_wait_for',
   ]),
   'chrome-devtools': Object.freeze([
-    'list_pages', 'list_network_requests', 'list_console_messages', 'list_extensions', 'list_webmcp_tools',
+    'list_pages', 'list_network_requests', 'list_extensions', 'list_webmcp_tools',
     'get_network_request', 'get_console_message', 'get_tab_id', 'get_os_app_state',
     'take_snapshot', 'take_screenshot', 'wait_for',
     'performance_start_trace', 'performance_stop_trace', 'performance_analyze_insight',
@@ -71,6 +76,23 @@ export const READ_ONLY_BY_SERVER = Object.freeze({
     'get_heapsnapshot_class_nodes', 'get_heapsnapshot_details', 'get_heapsnapshot_dominators',
     'get_heapsnapshot_duplicate_strings', 'get_heapsnapshot_edges', 'get_heapsnapshot_object_details',
     'get_heapsnapshot_retainers', 'get_heapsnapshot_retaining_paths', 'get_heapsnapshot_summary',
+  ]),
+})
+
+/**
+ * Routine page interaction per server: under the sensitive policy these pass
+ * without asking once the user has approved a navigation (the consent point -
+ * ADR-0018). Deliberately NOT here: navigation, script evaluation, local-file
+ * upload and dialog confirmation, which keep asking.
+ */
+export const AUTO_APPROVE_BY_SERVER = Object.freeze({
+  playwright: Object.freeze([
+    'browser_click', 'browser_hover', 'browser_type', 'browser_press_key',
+    'browser_fill_form', 'browser_select_option', 'browser_drag', 'browser_tabs',
+  ]),
+  'chrome-devtools': Object.freeze([
+    'click', 'click_at', 'hover', 'type_text', 'press_key', 'fill', 'fill_form', 'drag',
+    'new_page', 'select_page', 'close_page',
   ]),
 })
 

@@ -47,6 +47,10 @@ export const Config = Schema.object({
   // Empty = the configured server's documented read-only defaults; a
   // non-empty list replaces them wholesale (see lib/servers.js).
   readOnlyTools: Schema.array(String).default([]).volatile(),
+  // Routine page interaction that the sensitive policy lets through without
+  // asking (ADR-0018). Same contract as readOnlyTools: empty = the engine's
+  // documented defaults; a non-empty list replaces them wholesale.
+  autoApproveTools: Schema.array(String).default([]).volatile(),
   toolCallTimeoutMs: Schema.number().min(1),
 })
 

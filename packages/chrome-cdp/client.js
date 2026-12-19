@@ -61,6 +61,8 @@ window.__ModuleLoader__.load({
       'config.approvalPolicyHint': 'sensitive / all / none 三选一：敏感操作需确认 / 全部需确认 / 全部放行；留空恢复 sensitive',
       'config.readOnlyTools': '只读工具清单',
       'config.readOnlyToolsHint': '工具名以空格、逗号或换行分隔；留空恢复默认清单。sensitive 策略下清单内工具免确认',
+      'config.autoApproveTools': '自动放行操作清单',
+      'config.autoApproveToolsHint': '工具名以空格、逗号或换行分隔；留空恢复默认清单。sensitive 策略下清单内的页面交互免确认（默认含点击、悬停、输入、按键等）；导航与执行脚本仍需确认',
       'config.toolCallTimeoutMs': '工具调用超时（毫秒）',
       'config.toolCallTimeoutMsHint': '不小于 1 的毫秒数；留空使用上游默认。结构字段，保存后重载插件生效',
       'config.defaultOption': '默认（{value}）',
@@ -95,6 +97,7 @@ window.__ModuleLoader__.load({
       'status.channel': 'Chrome 渠道',
       'status.approvalPolicy': '审批策略',
       'status.readOnlyToolCount': '只读工具数',
+      'status.autoApproveToolCount': '自动放行操作数',
       'status.serverEntry': 'MCP 服务入口',
       'status.exclusive': '独占挂载',
       'status.exclusiveYes': '是',
@@ -117,6 +120,8 @@ window.__ModuleLoader__.load({
       'config.approvalPolicyHint': "One of sensitive / all / none — ask for sensitive calls / ask for every call / allow all; empty re-inherits 'sensitive'",
       'config.readOnlyTools': 'Read-only tool list',
       'config.readOnlyToolsHint': 'Tool names separated by spaces, commas, or new lines; empty restores the default list. Under the sensitive policy these tools skip approval',
+      'config.autoApproveTools': 'Auto-approved interaction list',
+      'config.autoApproveToolsHint': 'Tool names separated by spaces, commas, or new lines; empty restores the default list. Under the sensitive policy these page interactions skip approval (defaults cover click, hover, type, key presses and the like); navigation and script execution still ask',
       'config.toolCallTimeoutMs': 'Tool call timeout (ms)',
       'config.toolCallTimeoutMsHint': 'Milliseconds, at least 1; empty uses the upstream default. Structural: takes effect after plugin reload',
       'config.defaultOption': 'Default ({value})',
@@ -151,6 +156,7 @@ window.__ModuleLoader__.load({
       'status.channel': 'Channel',
       'status.approvalPolicy': 'Approval policy',
       'status.readOnlyToolCount': 'Read-only tools',
+      'status.autoApproveToolCount': 'Auto-approved interaction',
       'status.serverEntry': 'MCP server entry',
       'status.exclusive': 'Exclusive mount',
       'status.exclusiveYes': 'yes',
@@ -198,6 +204,7 @@ window.__ModuleLoader__.load({
     const EndpointField = textField('endpoint', 'chrome-cdp-config-endpoint')
     const ChannelField = textField('channel', 'chrome-cdp-config-channel')
     const ReadOnlyToolsField = textField('readOnlyTools', 'chrome-cdp-config-read-only-tools')
+    const AutoApproveToolsField = textField('autoApproveTools', 'chrome-cdp-config-auto-approve-tools')
     const ToolCallTimeoutMsField = textField('toolCallTimeoutMs', 'chrome-cdp-config-tool-call-timeout-ms', { numeric: true })
 
     /**
@@ -377,6 +384,15 @@ window.__ModuleLoader__.load({
         return names.length === 0 ? { kind: 'clear' } : { kind: 'set', value: names } // clear re-inherits DEFAULT_READ_ONLY_TOOLS
       },
     }
+    // Same list editing for the routine-interaction list (ADR-0018).
+    const autoApproveToolsField = {
+      field: 'autoApproveTools',
+      format: (value) => Array.isArray(value) ? value.join('\n') : '',
+      parse: (text) => {
+        const names = text.split(/[\s,]+/).filter((name) => name !== '')
+        return names.length === 0 ? { kind: 'clear' } : { kind: 'set', value: names } // clear re-inherits AUTO_APPROVE_BY_SERVER
+      },
+    }
     const timeoutBase = settingsNumberField('toolCallTimeoutMs')
     const toolCallTimeoutMsField = {
       field: 'toolCallTimeoutMs',
@@ -453,6 +469,7 @@ window.__ModuleLoader__.load({
               statusRow(t('status.channel'), String(state.channel ?? '—')),
               statusRow(t('status.approvalPolicy'), String(state.approvalPolicy ?? '—')),
               typeof state.readOnlyToolCount === 'number' ? statusRow(t('status.readOnlyToolCount'), String(state.readOnlyToolCount)) : null,
+              typeof state.autoApproveToolCount === 'number' ? statusRow(t('status.autoApproveToolCount'), String(state.autoApproveToolCount)) : null,
               state.serverEntry ? statusRow(t('status.serverEntry'), String(state.serverEntry)) : null,
               statusRow(t('status.exclusive'), state.exclusive ? t('status.exclusiveYes') : t('status.exclusiveNo'))))
     }
@@ -502,6 +519,7 @@ window.__ModuleLoader__.load({
           h(ChannelField, { t, ...fieldProps }),
           h(ApprovalPolicyField, { t, ...fieldProps }),
           h(ReadOnlyToolsField, { t, ...fieldProps }),
+          h(AutoApproveToolsField, { t, ...fieldProps }),
           h(ToolCallTimeoutMsField, { t, ...fieldProps })))
     }
 
@@ -554,6 +572,7 @@ window.__ModuleLoader__.load({
         channelField,
         approvalPolicyField,
         readOnlyToolsField,
+        autoApproveToolsField,
         toolCallTimeoutMsField,
       ], [{ field: 'extensionToken', write: writeSecret }])
       const formStore = model.bind(() => ({}))
@@ -565,6 +584,7 @@ window.__ModuleLoader__.load({
         channel: model.field('channel'),
         approvalPolicy: model.field('approvalPolicy'),
         readOnlyTools: model.field('readOnlyTools'),
+        autoApproveTools: model.field('autoApproveTools'),
         toolCallTimeoutMs: model.field('toolCallTimeoutMs'),
         extensionToken: model.field('extensionToken'),
         secretConfigured,

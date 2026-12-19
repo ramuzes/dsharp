@@ -26,19 +26,49 @@ desktop distributions.
 | `headless` | false | playwright + launch only. |
 | `browser` | chrome | playwright + launch only: chrome/chromium/firefox/webkit/msedge. |
 | extension token | - | Not a config field. The Plugins card stores `PLAYWRIGHT_MCP_EXTENSION_TOKEN` (copied from the Playwright Extension status page) in the dsh credential store. Each Session mount resolves it into the MCP child's env — the host scrub drops that name from the ambient environment, so exporting it in the shell does not reach the child. Blank keeps the stored value. Takes effect on the next Session, no plugin reload. Without it the extension asks for approval in the browser. |
-| `approvalPolicy` | sensitive | sensitive (read-only tools pass, state-changing ask) / all / none. |
-| `readOnlyTools` | *(engine list)* | Empty = the engine's defaults; a non-empty list replaces them wholesale. |
+| `approvalPolicy` | sensitive | sensitive (read-only and auto-approved tools pass, everything else asks per call) / all (everything asks) / none (nothing asks). |
+| `readOnlyTools` | *(engine list)* | Never mutates browser state; passes under `sensitive`. Empty = the engine's defaults; a non-empty list replaces them wholesale. |
+| `autoApproveTools` | *(engine list)* | Routine page interaction that passes under `sensitive` (see below). Same contract: empty = the engine's defaults; a non-empty list replaces them wholesale. |
 | `toolCallTimeoutMs` | - | Per-call timeout. |
 
-Playwright read-only defaults: browser_snapshot, browser_console,
-browser_network_requests, browser_take_screenshot, browser_wait_for.
-chrome-devtools read-only defaults: the 28-name list in lib/servers.js
-(matched against chrome-devtools-mcp 1.9.0 - upgrading requires refreshing
-the list, see lib/servers.js).
+Playwright read-only defaults: browser_snapshot, browser_console_messages,
+browser_network_requests, browser_find, browser_take_screenshot,
+browser_wait_for. chrome-devtools read-only defaults: the 27-name list in
+lib/servers.js (matched against chrome-devtools-mcp 1.9.0).
+
+Playwright auto-approve defaults: browser_click, browser_hover, browser_type,
+browser_press_key, browser_fill_form, browser_select_option, browser_drag,
+browser_tabs. chrome-devtools auto-approve defaults: click, click_at, hover,
+type_text, press_key, fill, fill_form, drag, new_page, select_page,
+close_page. Both default lists are checked against the installed engines'
+real tool names by test/servers.test.js: a name that is not a tool fails
+the suite (a stale `browser_console` once turned console reads back into
+approval prompts). Upgrading an engine requires refreshing the lists.
+
+## Approval granularity (ADR 0018)
+
+Under `sensitive`, **navigation is the consent point**: `browser_navigate`
+and `browser_navigate_back` (chrome-devtools: `navigate_page`) ask once per
+call, and the approval dialog names the action. Once the user has approved
+driving this browser, routine page interaction - clicking, hovering, typing,
+key presses, filling forms, selecting options, dragging, and managing the
+Session's own tabs - no longer interrupts automation. Three kinds of action
+still ask every time because they are not "basic operations":
+
+- arbitrary code: `browser_evaluate`, `browser_run_code_unsafe`
+  (`evaluate_script`),
+- local files leaving the machine: `browser_file_upload`, `browser_drop`
+  (`upload_file`),
+- decisions on the user's behalf: `browser_handle_dialog` (`handle_dialog`).
+
+Both lists are live: edit them on the Plugins card and the next tool call
+uses the new values. To disable auto-approval entirely, put a name that never
+asks anyway (for example `browser_wait_for`) in `autoApproveTools`: a
+non-empty list replaces the default rather than adding to it.
 
 server/mode/endpoint/channel/headless/browser/toolCallTimeoutMs bind at
 activation (plugin reload - a Plugins-page toggle - to apply);
-approvalPolicy/readOnlyTools apply live. `/cdc` reports the mounted status
+approvalPolicy/readOnlyTools/autoApproveTools apply live. `/cdc` reports the mounted status
 as JSON. The status section on the card shows the **mounted** state and a
 "pending reload" badge when staged structural values differ.
 

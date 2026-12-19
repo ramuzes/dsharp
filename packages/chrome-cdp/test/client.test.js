@@ -168,6 +168,7 @@ const fakeConfigForm = () => ({
     value: {
       mode: 'url', endpoint: 'http://127.0.0.1:9223', channel: 'stable',
       approvalPolicy: 'sensitive', readOnlyTools: ['take_snapshot'], toolCallTimeoutMs: 45000,
+      autoApproveTools: ['browser_click'],
     },
     base: {},
     user: {},
@@ -258,7 +259,7 @@ test('apply registers the dictionary, the bundle config card slot, and the chrom
     const dict = captured.locale[0].dicts[key]
     assert.ok(dict, key)
     assert.equal(typeof dict['config.summary'], 'string')
-    for (const field of ['server', 'mode', 'endpoint', 'channel', 'approvalPolicy', 'readOnlyTools', 'toolCallTimeoutMs', 'extensionToken']) {
+    for (const field of ['server', 'mode', 'endpoint', 'channel', 'approvalPolicy', 'readOnlyTools', 'autoApproveTools', 'toolCallTimeoutMs', 'extensionToken']) {
       assert.equal(typeof dict[`config.${field}`], 'string', `${key} config.${field}`)
       assert.equal(typeof dict[`config.${field}Hint`], 'string', `${key} config.${field}Hint`)
     }
@@ -301,7 +302,7 @@ const optionsOf = (select) => expand(select).filter((node) => node.type === 'opt
 const optionValues = (select) => optionsOf(select).map((option) => option.props.value)
 const messages = (tree, id) => tree.filter((node) => node.type === 'p' && node.props.id === `${id}-message`).map((node) => node.children[0])
 
-test('the config card renders three dropdowns, four staged text fields, its stylesheet, and the extension-token secret', () => {
+test('the config card renders three dropdowns, five staged text fields, its stylesheet, and the extension-token secret', () => {
   const loaded = boot(makeFakeReact().react)
   const captured = applyWith(loaded.plugin)
   const card = captured.slots[0].entry
@@ -331,6 +332,7 @@ test('the config card renders three dropdowns, four staged text fields, its styl
     'chrome-cdp-config-endpoint',
     'chrome-cdp-config-channel',
     'chrome-cdp-config-read-only-tools',
+    'chrome-cdp-config-auto-approve-tools',
     'chrome-cdp-config-tool-call-timeout-ms',
   ])
   const secret = tree.find((node) => node.type === SettingsSecretField)
@@ -562,6 +564,13 @@ test('field specs mirror the host Config schema', () => {
     kind: 'set', value: ['take_snapshot', 'take_screenshot', 'wait_for'],
   })
   assert.deepEqual(tools.parse('  '), { kind: 'clear' }, 'blank list re-inherits the default set')
+
+  // autoApproveTools: same list editing as readOnlyTools; blank re-inherits the default.
+  const auto = specOf('autoApproveTools')
+  assert.equal(auto.format(['browser_click', 'browser_hover']), 'browser_click\nbrowser_hover')
+  assert.equal(auto.format(undefined), '')
+  assert.deepEqual(auto.parse('browser_click, browser_hover\ntype'), { kind: 'set', value: ['browser_click', 'browser_hover', 'type'] })
+  assert.deepEqual(auto.parse('  '), { kind: 'clear' }, 'blank list re-inherits the default set')
 
   // toolCallTimeoutMs: number with the schema's min(1).
   const timeout = specOf('toolCallTimeoutMs')
