@@ -8,7 +8,7 @@ Two MCP engines are selectable via `server`:
 
 | server | npm package (pinned) | modes | notes |
 |---|---|---|---|
-| playwright *(default)* | `@playwright/mcp` 0.0.86 | launch / url / ws / extension | extension attaches to the **running daily browser** (Chrome/Edge) via the "Playwright Extension" - no debug port, works on any Chrome version |
+| playwright *(default)* | `@playwright/mcp` 0.0.86 | launch / url / ws / extension / extension-wsl | extension attaches to the **running daily browser** (Chrome/Edge) via the "Playwright Extension" - no debug port, works on any Chrome version; extension-wsl is the same thing for a host **inside WSL**, attaching to the **Windows host's** Chrome |
 | chrome-devtools | `chrome-devtools-mcp` 1.9.0 | auto / url / ws | auto attaches to the same-OS **default profile** (Chrome >=144, enable once via chrome://inspect#remote-debugging; every connection asks in-browser) |
 
 No `browserUse` service or other dsh subsystem is required - the per-Session
@@ -20,8 +20,8 @@ desktop distributions.
 | Field | Default | Notes |
 |---|---|---|
 | `server` | playwright | MCP engine; see table above. |
-| `mode` | extension | Per engine, see table. url/ws need `endpoint`; launch uses Playwright's own browser (`headless`, `browser` apply); extension attaches to the running browser via the Playwright Extension. |
-| `endpoint` | - | http(s) or ws(s) debug address; must not be set for auto/launch/extension. |
+| `mode` | extension | Per engine, see table. url/ws need `endpoint`; launch uses Playwright's own browser (`headless`, `browser` apply); extension attaches to a browser on this machine via the Playwright Extension; extension-wsl attaches to the Windows host's browser when the host runs inside WSL (see below). |
+| `endpoint` | - | http(s) or ws(s) debug address; must not be set for auto/launch/extension/extension-wsl. |
 | `channel` | stable | chrome-devtools + auto only: canary/dev/beta/stable. |
 | `headless` | false | playwright + launch only. |
 | `browser` | chrome | playwright + launch only: chrome/chromium/firefox/webkit/msedge. |
@@ -42,6 +42,33 @@ approvalPolicy/readOnlyTools apply live. `/cdc` reports the mounted status
 as JSON. The status section on the card shows the **mounted** state and a
 "pending reload" badge when staged structural values differ.
 
+## Running inside WSL (mode `extension-wsl`)
+
+`@playwright/mcp --extension` is a same-machine protocol: its relay binds
+`127.0.0.1` and then **launches a local browser** with the extension's connect
+page. A WSL distro has no such browser, so plain `extension` mode fails there
+with `Playwright Extension not found`. `extension-wsl` keeps the upstream relay
+and protocol and swaps only that launch: the bundled `lib/wsl-bridge.sh` opens
+the connect page in the **Windows host's Chrome** through WSL interop, and the
+extension dials the relay back over Windows' own `127.0.0.1` (WSL localhost
+forwarding). No Chrome with a debug port is needed on Windows.
+
+Requirements: the Playwright Extension installed in the Windows Chrome
+profile, the extension token saved on the Plugins card (without it the connect
+page waits for a click in the browser), default WSL networking, and Windows
+interop enabled. The shim first waits until the relay port answers **from the
+Windows side** (WSL publishes a fresh loopback port there about a second
+late, and the extension dials once), then starts `chrome.exe`.
+
+`env` reaches the shim: `CHROME_CDP_WIN_CHROME` (`/mnt/c` path of a
+non-standard `chrome.exe`), `CHROME_CDP_WIN_POWERSHELL`,
+`CHROME_CDP_WIN_READY_TIMEOUT_S` (readiness budget, default 20),
+`CHROME_CDP_WIN_BRIDGE_LOG` (diagnostics file; default
+`<tempdir>/chrome-cdp-wsl-bridge.log`). `env.PLAYWRIGHT_MCP_EXECUTABLE_PATH`
+must not be set in this mode: the plugin supplies that hook itself, and a
+load that tries to fails with a precise error. Each new Session opens one
+connect page in the host Chrome, which becomes that Session's first tab.
+
 ## Security
 
 A CDP debug endpoint is **unauthenticated**: any process that reaches it
@@ -53,6 +80,7 @@ closed.
 ## Development
 
 node --test test/servers.test.js test/mount.test.js test/gate.test.js
-test/wire.test.js test/client.test.js; live-host verification per the root
-AGENTS.md loop (2026-11-20: playwright attach over CDP verified against a
-real chromium; see git history).
+test/wire.test.js test/client.test.js test/wsl-bridge.test.js; live-host
+verification per the root AGENTS.md loop (2026-11-20: playwright attach over
+CDP verified against a real chromium; 2026-12-19: extension-wsl verified
+against the real Windows extension 0.7.0 - see ADR 0017).

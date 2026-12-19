@@ -18,10 +18,18 @@
  * endpoint/channel/headless/browser/toolCallTimeoutMs) are bound at
  * activation and apply after plugin reload.
  */
-import { buildSpawn, READ_ONLY_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, serverVersion } from './servers.js'
+import { buildSpawn, READ_ONLY_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, EXECUTABLE_PATH_ENV, WSL_BRIDGE_MODE, serverVersion } from './servers.js'
 import { registerApprovalGate } from './gate.js'
 import { registerStatus } from './status.js'
 import { mountPerSession } from './mount.js'
+import { accessSync, constants } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+/**
+ * The bundled WSL bridge shim, spawned by the MCP server in place of a local
+ * browser when mode is extension-wsl (lib/servers.js WSL_BRIDGE_MODE).
+ */
+const WSL_BRIDGE_SHIM = fileURLToPath(new URL('./wsl-bridge.sh', import.meta.url))
 
 /**
  * Read a config field that is a plain value (unit tests, non-volatile fields)
@@ -69,6 +77,23 @@ export function wireChromeCdp(ctx, config, deps = {}) {
   const configuredEnv = structural.env === undefined
     ? {}
     : Object.fromEntries(Object.entries(structural.env).map(([k, v]) => [k, typeof v?.get === 'function' ? v.get() : v]))
+  // extension-wsl: upstream's executable-path hook carries the bundled
+  // bridge shim, which opens the extension connect page in the Windows
+  // host's Chrome. The user env still reaches the shim (CHROME_CDP_WIN_CHROME
+  // and friends), but a second executable path would silently replace the
+  // bridge with whatever it points at.
+  const bridged = structural.mode === WSL_BRIDGE_MODE
+  if (bridged && Object.hasOwn(configuredEnv, EXECUTABLE_PATH_ENV)) {
+    throw new Error(`env.${EXECUTABLE_PATH_ENV} must not be set in ${WSL_BRIDGE_MODE} mode (the plugin supplies its bridge shim ${WSL_BRIDGE_SHIM})`)
+  }
+  if (bridged) {
+    // Upstream spawn()s this path directly; a lost executable bit would
+    // surface only as an opaque "extension did not connect within 30s".
+    let runnable = true
+    try { accessSync(WSL_BRIDGE_SHIM, constants.X_OK) } catch { runnable = false }
+    if (!runnable) throw new Error(`WSL bridge shim is not executable: ${WSL_BRIDGE_SHIM} (run chmod +x on it)`)
+  }
+  const childEnv = bridged ? { ...configuredEnv, [EXECUTABLE_PATH_ENV]: WSL_BRIDGE_SHIM } : configuredEnv
   // The extension token is a credential (Plugins-page secret control), never a
   // patch field. The child-env scrub drops any ambient PLAYWRIGHT_MCP_EXTENSION_TOKEN
   // (the name matches TOKEN), so an unset credential means the extension asks
@@ -83,7 +108,7 @@ export function wireChromeCdp(ctx, config, deps = {}) {
     name: 'chrome-cdp',
     command: spawn.command,
     args: spawn.args,
-    ...(Object.keys(configuredEnv).length === 0 ? {} : { env: configuredEnv }),
+    ...(Object.keys(childEnv).length === 0 ? {} : { env: childEnv }),
     resolveEnv,
     ...structural.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: structural.toolCallTimeoutMs },
   }

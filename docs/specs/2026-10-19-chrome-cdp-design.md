@@ -64,4 +64,9 @@ One dsharp bundle (host half + client half). The host half registers as a provid
 
 - Background and feasibility: docs/research/2026-10-19-dsh-cdp-browser-control.md (includes the B-spike record and the two practical pitfalls).
 - Architecture decision record: docs/adr/0004-chrome-cdp-via-browser-use-mcp.md.
+- WSL revision (2026-12-19): mode `extension-wsl` keeps the Playwright
+  extension relay and replaces only upstream's local-browser launch with the
+  bundled `lib/wsl-bridge.sh`, which opens the connect page in the Windows
+  host Chrome once the relay port answers from the Windows side. Decision and
+  rejected alternatives: docs/adr/0017-chrome-cdp-wsl-extension-bridge.md.
 - Security baseline: debug endpoints are unauthenticated — any local process can connect. This plugin's mitigations are the approval gate plus explicit documentation; it must not claim sandbox isolation.

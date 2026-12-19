@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
       'config.server': 'MCP 引擎',
       'config.serverHint': 'playwright（默认，launch/url/ws/extension）或 chrome-devtools（auto/url/ws；auto 为 Chrome ≥144 授权模式）',
       'config.mode': '连接模式',
-      'config.modeHint': 'playwright：launch / url / ws / extension（extension 需装 Playwright Extension 扩展）；chrome-devtools：auto / url / ws',
+      'config.modeHint': 'playwright：launch / url / ws / extension / extension-wsl（extension 需本机装有 Playwright Extension 扩展；extension-wsl 用于 WSL 内的宿主，接管 Windows 宿主的 Chrome）；chrome-devtools：auto / url / ws',
       'config.endpoint': '调试端点',
       'config.endpointHint': 'mode=url 填 http://…，mode=ws 填 ws://…；mode=auto 必须留空。结构字段，保存后重载插件生效',
       'config.channel': 'Chrome 渠道',
@@ -70,6 +70,7 @@ window.__ModuleLoader__.load({
       'config.mode.url': 'url — 连接 http(s) 调试地址',
       'config.mode.ws': 'ws — 连接 ws(s) 调试地址',
       'config.mode.extension': 'extension — 经 Playwright Extension 接管运行中的 Chrome',
+      'config.mode.extension-wsl': 'extension-wsl — 宿主运行在 WSL 内时，经 Playwright Extension 接管 Windows 宿主的 Chrome（需配置扩展令牌）',
       'config.extensionToken': '扩展令牌',
       'config.extensionTokenHint': 'Playwright Extension 状态页上的 PLAYWRIGHT_MCP_EXTENSION_TOKEN。填入后存入 dsh 凭证存储，不会再次显示；留空保持已存的值。保存后下一次会话挂载生效，用来跳过浏览器里的连接确认',
       'config.secretSet': '已配置',
@@ -107,7 +108,7 @@ window.__ModuleLoader__.load({
       'config.server': 'MCP engine',
       'config.serverHint': 'playwright (default; launch/url/ws/extension) or chrome-devtools (auto/url/ws; auto is the Chrome ≥144 approval mode)',
       'config.mode': 'Connection mode',
-      'config.modeHint': 'playwright: launch / url / ws / extension (extension needs the Playwright Extension); chrome-devtools: auto / url / ws',
+      'config.modeHint': 'playwright: launch / url / ws / extension / extension-wsl (extension needs the Playwright Extension installed locally; extension-wsl is for a host inside WSL and attaches to the Windows host Chrome); chrome-devtools: auto / url / ws',
       'config.endpoint': 'Debug endpoint',
       'config.endpointHint': 'http://… for mode url, ws://… for mode ws; must stay empty in auto mode. Structural: takes effect after plugin reload',
       'config.channel': 'Chrome channel',
@@ -125,6 +126,7 @@ window.__ModuleLoader__.load({
       'config.mode.url': 'url — connect to an http(s) debug address',
       'config.mode.ws': 'ws — connect to a ws(s) debug address',
       'config.mode.extension': 'extension — attach to the running Chrome via the Playwright Extension',
+      'config.mode.extension-wsl': 'extension-wsl — for a host running inside WSL: attach to the Windows host Chrome via the Playwright Extension (needs the extension token)',
       'config.extensionToken': 'Extension token',
       'config.extensionTokenHint': 'The PLAYWRIGHT_MCP_EXTENSION_TOKEN shown on the Playwright Extension status page. Stored in the dsh credential store and never shown again; a blank draft keeps the stored value. Takes effect on the next Session mount, and skips the in-browser connection approval',
       'config.secretSet': 'Configured',
@@ -207,7 +209,7 @@ window.__ModuleLoader__.load({
      * re-inherits it - not a doomed clear into an unconfigured mount.
      */
     const SERVERS = ['playwright', 'chrome-devtools'] // index.js Schema.union(...).default('playwright')
-    const MODES = ['auto', 'url', 'ws', 'launch', 'extension'] // union of both servers' modes; legality enforced host-side
+    const MODES = ['auto', 'url', 'ws', 'launch', 'extension', 'extension-wsl'] // union of both servers' modes; legality enforced host-side
     const APPROVAL_POLICIES = ['sensitive', 'all', 'none'] // lib/gate.js (host truth)
     const CHANNEL_PATTERN = /^[a-z][a-z0-9-]*$/ // index.js Schema.string().pattern(...)
     const enumField = (field, legal, emptyIsClear) => ({
@@ -231,7 +233,7 @@ window.__ModuleLoader__.load({
     const EXTENSION_TOKEN_ENV = 'PLAYWRIGHT_MCP_EXTENSION_TOKEN'
     /** Modes per engine, mirroring lib/servers.js MODES_BY_SERVER (host truth). */
     const MODES_BY_SERVER = Object.freeze({
-      playwright: Object.freeze(['launch', 'url', 'ws', 'extension']),
+      playwright: Object.freeze(['launch', 'url', 'ws', 'extension', 'extension-wsl']),
       'chrome-devtools': Object.freeze(['auto', 'url', 'ws']),
     })
 

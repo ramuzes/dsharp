@@ -11,6 +11,11 @@
  * >=144 approval mode), --browser-url, --ws-endpoint. Dual-bin trap: the MCP
  * server entry is build/src/bin/chrome-devtools-mcp.js, never the CLI twin
  * chrome-devtools.js (research note section 7).
+ *
+ * extension-wsl is this plugin's one addition to upstream's flag dialect:
+ * the same --extension relay, with the connect page opened in the Windows
+ * host's Chrome instead of a local browser (lib/wsl-bridge.sh, wired in
+ * lib/wire.js through upstream's PLAYWRIGHT_MCP_EXECUTABLE_PATH hook).
  */
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -23,6 +28,21 @@ export const DEFAULT_SERVER = 'playwright'
 // browser. Valid for the default server (playwright); a server/mode mismatch
 // still fails loudly at wiring time (buildServerArgs below).
 export const DEFAULT_MODE = 'extension'
+/**
+ * Playwright extension mode for a host running inside WSL. Upstream's
+ * --extension mode spawns a LOCAL browser to open the extension's connect
+ * page (CDPRelayServer._openConnectPageInBrowser), which a WSL distro lacks;
+ * this mode keeps the upstream flag and swaps that executable for the
+ * bundled bridge shim (lib/wsl-bridge.sh).
+ */
+export const WSL_BRIDGE_MODE = 'extension-wsl'
+/**
+ * Upstream's supported "custom browser location" hook
+ * (configFromEnv: options.executablePath). Setting it makes
+ * extensionContextFactory.ts skip its local-extension check and spawn the
+ * given path with the connect page as the only argument.
+ */
+export const EXECUTABLE_PATH_ENV = 'PLAYWRIGHT_MCP_EXECUTABLE_PATH'
 // The Playwright Extension status page displays this name and tells the user
 // to put it in the MCP server's environment. It is a credential-shaped name,
 // so the host's child-env scrub (SENSITIVE_ENV_PATTERN matches TOKEN) drops an
@@ -56,7 +76,7 @@ export const READ_ONLY_BY_SERVER = Object.freeze({
 
 /** Modes each server accepts. */
 export const MODES_BY_SERVER = Object.freeze({
-  playwright: Object.freeze(['launch', 'url', 'ws', 'extension']),
+  playwright: Object.freeze(['launch', 'url', 'ws', 'extension', WSL_BRIDGE_MODE]),
   'chrome-devtools': Object.freeze(['auto', 'url', 'ws']),
 })
 
@@ -94,7 +114,7 @@ export function buildServerArgs(server, settings) {
   if (!modes.includes(mode)) {
     throw new Error('mode must be one of ' + modes.join(' / ') + ' for server ' + server + ' (got: ' + String(mode) + ')')
   }
-  if (mode !== 'launch' && mode !== 'extension' && mode !== 'auto') {
+  if (mode !== 'launch' && mode !== 'extension' && mode !== WSL_BRIDGE_MODE && mode !== 'auto') {
     if (typeof endpoint !== 'string' || endpoint.trim() === '') {
       throw new Error('endpoint is required for mode ' + mode)
     }

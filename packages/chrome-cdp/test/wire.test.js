@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { statSync } from 'node:fs'
 import { wireChromeCdp } from '../lib/wire.js'
 import { TOOL_PREFIX } from '../lib/gate.js'
 import { READ_ONLY_BY_SERVER } from '../lib/servers.js'
@@ -107,6 +108,45 @@ test('env dict values arrive deep-unwrapped at the mount', () => {
   const wrapped = { get: () => '/w/pw-cache' }
   wireChromeCdp(ctx, { ...baseConfig, env: { PLAYWRIGHT_BROWSERS_PATH: wrapped } }, { mountPerSession: (c, o) => mounts.push(o) })
   assert.deepEqual(mounts[0].env, { PLAYWRIGHT_BROWSERS_PATH: '/w/pw-cache' })
+})
+
+test('extension-wsl injects the bundled bridge shim as the upstream executable-path hook', () => {
+  const { ctx } = makeCtx()
+  const mounts = []
+  wireChromeCdp(ctx, { ...baseConfig, mode: 'extension-wsl', endpoint: undefined }, { mountPerSession: (c, o) => mounts.push(o) })
+  assert.deepEqual(mounts[0].args.slice(1), ['--extension'], 'upstream still runs its own relay in extension mode')
+  const shim = mounts[0].env?.PLAYWRIGHT_MCP_EXECUTABLE_PATH
+  assert.ok(typeof shim === 'string' && shim.endsWith('/lib/wsl-bridge.sh'), String(shim))
+  // Upstream spawn()s that path directly with the connect page as its only
+  // argument, so a lost executable bit is a dead bridge: fail the load here,
+  // not 30s later inside an opaque "extension did not connect".
+  assert.notEqual(statSync(shim).mode & 0o111, 0, 'the shim ships executable')
+})
+
+test('extension-wsl layers the hook on top of the configured env and refuses a user override of it', () => {
+  const { ctx } = makeCtx()
+  const mounts = []
+  const bridged = { ...baseConfig, mode: 'extension-wsl', endpoint: undefined }
+  wireChromeCdp(ctx, { ...bridged, env: { CHROME_CDP_WIN_CHROME: '/mnt/c/Tools/chrome.exe' } }, { mountPerSession: (c, o) => mounts.push(o) })
+  assert.deepEqual(Object.keys(mounts[0].env).sort(), ['CHROME_CDP_WIN_CHROME', 'PLAYWRIGHT_MCP_EXECUTABLE_PATH'])
+  // A second executable path would silently replace the bridge with
+  // whatever it points at, so the combination is a precise load error.
+  assert.throws(
+    () => wireChromeCdp(ctx, { ...bridged, env: { PLAYWRIGHT_MCP_EXECUTABLE_PATH: '/bin/false' } }, { mountPerSession: () => {} }),
+    /env\.PLAYWRIGHT_MCP_EXECUTABLE_PATH must not be set in extension-wsl mode/,
+  )
+})
+
+test('modes other than extension-wsl inject no executable path', () => {
+  const { ctx } = makeCtx()
+  for (const config of [
+    { ...baseConfig, mode: 'extension', endpoint: undefined },
+    { ...baseConfig, mode: 'extension', endpoint: undefined, env: { PLAYWRIGHT_BROWSERS_PATH: '/w/pw' } },
+  ]) {
+    const mounts = []
+    wireChromeCdp(ctx, config, { mountPerSession: (c, o) => mounts.push(o) })
+    assert.equal(mounts[0].env?.PLAYWRIGHT_MCP_EXECUTABLE_PATH, undefined, JSON.stringify(config))
+  }
 })
 
 test('status effect is registered through the plugin fiber (I1 regression)', () => {

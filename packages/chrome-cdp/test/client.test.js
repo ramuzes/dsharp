@@ -341,7 +341,7 @@ test('the config card renders three dropdowns, four staged text fields, its styl
   // legal values with descriptive labels; mode lists the staged engine's only.
   assert.deepEqual(optionValues(selects[0]), ['', 'playwright', 'chrome-devtools'])
   assert.deepEqual(optionsOf(selects[0]).map((option) => option.children[0]), ['config.defaultOption', 'config.server.playwright', 'config.server.chrome-devtools'])
-  assert.deepEqual(optionValues(selects[1]), ['', 'launch', 'url', 'ws', 'extension'], 'playwright modes only')
+  assert.deepEqual(optionValues(selects[1]), ['', 'launch', 'url', 'ws', 'extension', 'extension-wsl'], 'playwright modes only')
   assert.deepEqual(optionValues(selects[2]), ['', 'sensitive', 'all', 'none'])
   assert.equal(selects[0].props.value, '', 'an unset engine renders as its default option')
   assert.equal(selects[1].props.value, 'url', 'the stored mode is the selected option')
@@ -609,4 +609,25 @@ test('the config snapshot identity is stable between notifications (React #185 r
   assert.notStrictEqual(face.hooks.config.getSnapshot(), first, 'notification recomputes the snapshot')
   assert.ok(notified >= 1)
   assert.doesNotThrow(() => off())
+})
+
+test('extension-wsl is offered for playwright, staged as legal, and labelled in both dictionaries', () => {
+  // The host accepts extension-wsl for playwright only (lib/servers.js
+  // MODES_BY_SERVER); the card must offer exactly that, with a label that
+  // names the host it bridges to, or the mode is undiscoverable.
+  const captured = applyWith(boot(makeFakeReact().react).plugin)
+  const { zh, en } = captured.locale[0].dicts
+  for (const mode of ['launch', 'url', 'ws', 'extension', 'extension-wsl']) {
+    for (const dict of [zh, en]) assert.equal(typeof dict[`config.mode.${mode}`], 'string', `${mode} label`)
+  }
+  assert.match(zh['config.mode.extension-wsl'], /Windows/, 'the label names the host it bridges to')
+  assert.match(en['config.mode.extension-wsl'], /Windows/)
+  assert.match(zh['config.modeHint'], /extension-wsl/)
+  assert.match(en['config.modeHint'], /extension-wsl/)
+
+  const face = captured.slots[0].entry.declaration.inject()
+  const off = face.hooks.config.subscribe(() => {})
+  face.edit('mode', 'extension-wsl') // the fake form's unset engine resolves to playwright
+  assert.equal(face.hooks.config.getSnapshot().mode.invalid, false, 'legal for the default engine')
+  off()
 })

@@ -3,7 +3,8 @@
  * are documented in README.md; the spec is
  * docs/specs/2026-10-19-chrome-cdp-design.md (ADR-0004 revision 2026-11-20:
  * no browser-use dependency - the mount is self-contained and the MCP engine
- * is selectable).
+ * is selectable; ADR-0017, 2026-12-19: mode extension-wsl bridges a WSL host
+ * to the Windows host Chrome through the same extension relay).
  *
  * Every Plugins-editable field is volatile except toolCallTimeoutMs;
  * structural fields (server/mode/endpoint/channel/headless/browser/
@@ -21,7 +22,7 @@
 import Schema from '@deepseek-ai/schemastery'
 import { wireChromeCdp } from './lib/wire.js'
 import { APPROVAL_POLICIES } from './lib/gate.js'
-import { SERVERS, DEFAULT_MODE } from './lib/servers.js'
+import { SERVERS, DEFAULT_MODE, WSL_BRIDGE_MODE } from './lib/servers.js'
 
 export const name = 'chrome-cdp'
 // Self-contained mount: no browser-use subsystem required (desktop parity).
@@ -34,7 +35,7 @@ export const Config = Schema.object({
   // a freshly installed profile (no config row) mounts instead of failing with
   // "mode must be one of ... (got: undefined)".
   server: Schema.union(SERVERS.map((s) => Schema.const(s))).default('playwright').volatile(),
-  mode: Schema.union(['auto', 'url', 'ws', 'launch', 'extension'].map((m) => Schema.const(m))).default(DEFAULT_MODE).volatile(),
+  mode: Schema.union(['auto', 'url', 'ws', 'launch', 'extension', WSL_BRIDGE_MODE].map((m) => Schema.const(m))).default(DEFAULT_MODE).volatile(),
   endpoint: Schema.string().volatile(),
   channel: Schema.string().pattern(/^[a-z][a-z0-9-]*$/).default('stable').volatile(),
   headless: Schema.boolean().default(false).volatile(),
