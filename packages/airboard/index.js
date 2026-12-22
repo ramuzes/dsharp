@@ -1,14 +1,17 @@
 /**
  * dsh-airboard — Host half.
  *
- * One contribution: a same-origin read-only proxy for an AirBoard service,
+ * Two contributions: agent tools (lib/agent-tools.js — reads, durable
+ * authoring, worklog comments) and a same-origin read-only proxy for an AirBoard service,
  * mounted on the Web server as `/airboard/**`. The browser half (client.js)
  * fetches this prefix, so the access token never leaves the Host process and
  * the AirBoard server needs no CORS headers.
  *
  * The whitelist below is deliberately narrow: GET only, and only the AirBoard
- * read endpoints the viewer uses. Everything else — writes, admin routes,
- * foreign paths — answers 404 from this process without an upstream call.
+ * read endpoints the viewer uses (contract 2026-12-22.1: documents, revisions,
+ * bindings, attachments, the worklog feed). Everything else — writes
+ * (incl. comments), admin routes, foreign paths — answers 404 from this
+ * process without an upstream call.
  *
  * Configuration lives on the Loader row (`airboard`), edited on the Plugins
  * page or defaulted from AIRBOARD_BASE_URL / AIRBOARD_TOKEN through the
@@ -45,6 +48,11 @@ const ALLOWED_SUBPATHS = [
   // rewrites embedded attachment URLs onto this prefix (see client.js).
   /^\/api\/projects\/[^/]+\/resources\/[^/]+\/attachments$/,
   /^\/api\/projects\/[^/]+\/resources\/[^/]+\/attachments\/[^/]+\/content$/,
+  // Worklog (contract 2026-12-22.1): the resource's activity feed — system
+  // status lines plus user comments, oldest first. Comments are writes (or
+  // someone else's to remove), so nothing under /comments is proxied: the
+  // browser half stays a read-only viewer; agents comment through the tools.
+  /^\/api\/projects\/[^/]+\/resources\/[^/]+\/worklog$/,
   /^\/api\/search$/,
 ]
 
@@ -227,9 +235,10 @@ export async function resolveAirboardToken(credentials, ref, legacyToken) {
  * value still works where the store is absent).
  *
  * The agent tools register INDEPENDENTLY of the web server: a headless
- * profile still gets airboard_search / read / list / create / update over the
- * same token resolution, so an agent can use the configured AirBoard token
- * the moment the plugin is installed.
+ * profile still gets airboard_search / read / list / create / update /
+ * read_worklog / add_comment / delete_comment over the same token
+ * resolution, so an agent can use the configured AirBoard token the moment
+ * the plugin is installed.
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
  * @param {{ baseUrl?: unknown, token?: unknown, tokenEnv?: unknown }} config - validated row config.
  */

@@ -276,7 +276,7 @@ async function renderBody(routes, { address } = {}) {
     if (route === undefined) {
       // Doc-detail routes (revisions/bindings) default to empty lists so the
       // body degrades exactly as it does live when a route is missing.
-      if (/\/(revisions|bindings|mr-bindings)$/.test(text)) {
+      if (/\/(revisions|bindings|mr-bindings|worklog)$/.test(text)) {
         return { ok: true, status: 200, json: async () => [] }
       }
       return { ok: false, status: 404, json: async () => ({ error: { code: 'NOT_FOUND', message: text } }) }
@@ -673,6 +673,8 @@ test('the body loads projects and resources through the same-origin proxy', asyn
   assert.deepEqual(view.calls, [
     '/airboard/api/projects',
     '/airboard/api/projects/CORE/resources',
+    '/airboard/api/projects/CORE/resources/ADR-2',
+    '/airboard/api/projects/CORE/resources/ADR-2/worklog',
     '/airboard/api/projects/CORE/resources/ADR-2/revisions',
     '/airboard/api/projects/CORE/resources/ADR-2/bindings',
     '/airboard/api/projects/CORE/resources/ADR-2/mr-bindings',
@@ -748,8 +750,8 @@ test('selecting a row shows its markdown; the refresh command refetches', async 
   const meta = find(view.vdom, (node) => node.props['data-airboard-doc-meta'] !== undefined)
   assert.ok(texts(meta).join(' ').includes('t:status.cancelled'))
   await view.interact(() => { view.commands.refresh() })
-  // Selection (3 detail calls) + refresh (projects, resources, 3 detail) = 8.
-  assert.equal(view.calls.length, before + 8)
+  // Selection (5 detail calls) + refresh (projects, resources, 5 detail) = 12.
+  assert.equal(view.calls.length, before + 12)
 })
 
 test('a doc with several revisions shows the dropdown and switches content', async () => {
@@ -1033,4 +1035,87 @@ test('linked MRs render beside commits; absent MR data hides the section', async
     '/airboard/api/projects/CORE/resources/ADR-2/bindings': { body: [] },
   })
   assert.equal(find(noMr.vdom, (n) => n.props['data-airboard-mr-bindings'] !== undefined), undefined)
+})
+
+const ATTACHMENTS = [
+  { id: 1, resource_id: 'ADR-2', filename: 'shot.png', mime_type: 'image/png', size_bytes: 2048, sha256: 'a'.repeat(64), created_by: 1, created_at: '2026-12-06 10:00:00' },
+  { id: 2, resource_id: 'ADR-2', filename: '设计说明.pdf', mime_type: 'application/pdf', size_bytes: 1048576, sha256: 'b'.repeat(64), created_by: 1, created_at: '2026-12-06 10:01:00' },
+  { id: 3, resource_id: 'ADR-2', filename: 'notes.zip', mime_type: 'application/zip', size_bytes: 512, sha256: 'c'.repeat(64), created_by: 1, created_at: '2026-12-06 10:02:00' },
+]
+const WORKLOG = [
+  { id: 1, kind: 'status', body: 'created as draft', data: { event: 'created' }, created_by: 1, created_by_username: 'ramuz', created_by_display_name: 'Ramuz', created_at: '2026-12-06 10:00:00', edited_at: null },
+  { id: 2, kind: 'comment', body: 'Half done, see ![shot](/api/projects/CORE/resources/ADR-2/attachments/1/content)', data: null, created_by: 1, created_by_username: 'ramuz', created_by_display_name: 'Ramuz', created_at: '2026-12-06 11:00:00', edited_at: '2026-12-06 11:30:00' },
+  { id: 3, kind: 'status', body: 'changed status from draft to active — agreed in review', data: { event: 'status', from: 'draft', to: 'active', message: null }, created_by: 2, created_by_username: 'li', created_by_display_name: null, created_at: '2026-12-06 12:00:00', edited_at: null },
+]
+
+test('the document pane lists attachments through the proxy and renders the activity feed (contract 2026-12-22.1)', async () => {
+  const base = '/airboard/api/projects/CORE/resources/ADR-2'
+  const view = await renderBody({
+    '/airboard/api/projects': { body: [{ key: 'CORE', name: 'Core' }] },
+    '/airboard/api/projects/CORE/resources': { body: RESOURCES },
+    [base]: { body: { ...RESOURCES[1], attachments: ATTACHMENTS } },
+    [`${base}/worklog`]: { body: WORKLOG },
+  })
+  // Attachments come from the single-resource read (the list rows carry none).
+  const files = findAll(view.vdom, (node) => node.props['data-airboard-attachment'] !== undefined)
+  assert.deepEqual(files.map((node) => node.props['data-airboard-attachment']), ['1', '2', '3'])
+  assert.deepEqual(files.map((node) => find(node, (n) => n.type === 'a').props.href), [
+    `${base}/attachments/1/content`, `${base}/attachments/2/content`, `${base}/attachments/3/content`,
+  ], 'every file opens through the token-adding proxy')
+  assert.deepEqual(files.map((node) => find(node, (n) => n.type === 'a').props.target), ['_blank', '_blank', '_blank'])
+  assert.deepEqual(files.map((node) => findAll(node, (n) => n.type === 'a').length), [1, 1, 1], 'one link per file')
+  const fileText = texts(find(view.vdom, (node) => node.props['data-airboard-attachments'] !== undefined)).join(' ')
+  assert.match(fileText, /shot\.png.*2\.0 KB/)
+  assert.match(fileText, /设计说明\.pdf.*1\.0 MB/)
+  assert.match(fileText, /notes\.zip.*512 B/)
+  // Inline-safe images get a thumbnail; a forced-download type gets its name only.
+  const images = findAll(view.vdom, (node) => node.type === 'img')
+  assert.deepEqual(images.map((node) => node.props.src), [`${base}/attachments/1/content`])
+  assert.equal(images[0].props.alt, 'shot.png')
+  assert.equal(find(view.vdom, (node) => typeof node.props.src === 'string' && node.props.src.endsWith('/attachments/2/content')), undefined,
+    'a PDF is never inlined as an image')
+  assert.ok(texts(view.vdom).includes('t:attachments'))
+
+  // Activity: one entry per worklog row, oldest first as served.
+  const activity = find(view.vdom, (node) => node.props['data-airboard-activity'] !== undefined)
+  assert.equal(activity.props['data-airboard-activity'], '3')
+  assert.ok(texts(activity).includes('t:activity'))
+  const entries = findAll(activity, (node) => node.props['data-airboard-entry'] !== undefined)
+  assert.deepEqual(entries.map((node) => node.props['data-airboard-entry']), ['1', '2', '3'])
+  assert.deepEqual(entries.map((node) => node.props['data-kind']), ['status', 'comment', 'status'])
+  const [created, comment, activated] = entries.map((node) => texts(node).join(' '))
+  assert.deepEqual(entries.map((node) => node.props['data-at']), ['2026-12-06 10:00:00', '2026-12-06 11:00:00', '2026-12-06 12:00:00'])
+  assert.deepEqual(entries.map((node) => node.props['data-edited']), [null, '2026-12-06 11:30:00', null])
+  assert.match(created, /Ramuz/)
+  assert.match(created, /t:activity\.status.*created as draft/)
+  assert.doesNotMatch(created, /edited/)
+  assert.equal(comment, 'Ramuz 2026-12-06 11:00 t:activity.edited', 'a comment is never labelled as a status line, and says it was edited')
+  assert.match(activated, /^li /, 'a missing display name falls back to the username')
+  assert.match(activated, /changed status from draft to active — agreed in review/, 'the close/status message is part of the line')
+  // Only comments go through the markdown renderer; their attachment URLs are proxied like the body's.
+  const rendered = findAll(activity, (node) => node.type === MarkdownText)
+  assert.equal(rendered.length, 1)
+  assert.equal(rendered[0].props.text, 'Half done, see ![shot](/airboard/api/projects/CORE/resources/ADR-2/attachments/1/content)')
+  assert.equal(rendered[0].props.labels.footnotes, 't:code.footnotes')
+})
+
+test('attachments and activity stay hidden without data (older service, empty feed)', async () => {
+  const view = await renderBody({
+    '/airboard/api/projects': { body: [{ key: 'CORE', name: 'Core' }] },
+    '/airboard/api/projects/CORE/resources': { body: RESOURCES },
+    // A pre-2026-12-22 service answers 404 for the worklog; the pane degrades.
+    '/airboard/api/projects/CORE/resources/ADR-2/worklog': { status: 404, body: { error: { code: 'NOT_FOUND', message: 'no route' } } },
+    '/airboard/api/projects/CORE/resources/ADR-2': { status: 404, body: { error: { code: 'NOT_FOUND', message: 'no' } } },
+  })
+  assert.equal(find(view.vdom, (node) => node.props['data-airboard-activity'] !== undefined), undefined)
+  assert.equal(find(view.vdom, (node) => node.props['data-airboard-attachments'] !== undefined), undefined)
+  assert.notEqual(find(view.vdom, (node) => node.type === MarkdownText), undefined, 'the document itself still renders')
+  const empty = await renderBody({
+    '/airboard/api/projects': { body: [{ key: 'CORE', name: 'Core' }] },
+    '/airboard/api/projects/CORE/resources': { body: RESOURCES },
+    '/airboard/api/projects/CORE/resources/ADR-2': { body: { ...RESOURCES[1], attachments: [] } },
+    '/airboard/api/projects/CORE/resources/ADR-2/worklog': { body: [] },
+  })
+  assert.equal(find(empty.vdom, (node) => node.props['data-airboard-activity'] !== undefined), undefined)
+  assert.equal(find(empty.vdom, (node) => node.props['data-airboard-attachments'] !== undefined), undefined)
 })

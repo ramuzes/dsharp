@@ -8,7 +8,7 @@
  * them to model-facing text without leaking upstream internals.
  *
  * The API contract follows the service's own published agent instructions
- * (GET /api/agents/instructions, contract 2026-12-06.3).
+ * (GET /api/agents/instructions, contract 2026-12-22.1).
  */
 
 /** Normalized upstream failure surfaced to tool executions. */
@@ -33,8 +33,9 @@ export class AirboardError extends Error {
  *   timeoutMs?: number,
  *   fetchImpl?: typeof fetch,
  * }} options
- * @returns {{ get, post, patch }} JSON-request helpers; each resolves the
- * parsed upstream JSON body, and rejects with AirboardError on failure.
+ * @returns {{ get, post, patch, del }} JSON-request helpers; each resolves the
+ * parsed upstream JSON body (null for a bodiless 204), and rejects with
+ * AirboardError on failure.
  */
 export function createAirboardClient({ baseUrl, tokenProvider = () => '', timeoutMs = 15_000, fetchImpl = fetch }) {
   const origin = baseUrl.replace(/\/+$/, '')
@@ -73,6 +74,8 @@ export function createAirboardClient({ baseUrl, tokenProvider = () => '', timeou
       if (error?.name === 'AbortError' || error?.name === 'TimeoutError') throw error
       throw new AirboardError('airboard/unreachable', String(error?.message ?? error))
     }
+    // DELETE answers 204 with no body: that is success, not a bad response.
+    if (response.status === 204) return null
     let json
     try { json = await response.json() } catch {
       throw new AirboardError('airboard/bad-response', `AirBoard answered non-JSON (HTTP ${response.status})`, response.status)
@@ -88,5 +91,6 @@ export function createAirboardClient({ baseUrl, tokenProvider = () => '', timeou
     get: (path, query, signal) => request('GET', path, { query, signal }),
     post: (path, body, signal) => request('POST', path, { body, signal }),
     patch: (path, body, signal) => request('PATCH', path, { body, signal }),
+    del: (path, signal) => request('DELETE', path, { signal }),
   }
 }

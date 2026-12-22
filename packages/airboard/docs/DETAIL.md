@@ -1,1 +1,1 @@
-Browse this team's AirBoard knowledge base (ADRs, PRDs, specs, plans, issues) in a right-sidebar tab — read-only, proxied host-side with your own access token.
+Browse this team's AirBoard knowledge base (ADRs, PRDs, specs, plans, issues, research) in a right-sidebar tab — each document with its attachments and activity feed (status changes, comments) — read-only, proxied host-side with your own access token. Agents read and comment on the same feed through the airboard tools.

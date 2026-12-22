@@ -1,10 +1,12 @@
 /**
  * Agent-facing AirBoard tools + their prompt section.
  *
- * Five tools over the service's published read/write contract: discovery
- * (search, list projects), full reads, and durable authoring (create draft,
- * update content/status). The token stays Host-side (see lib/agent-api.js);
+ * Eight tools over the service's published read/write contract: discovery
+ * (search, list projects), full reads, durable authoring (create draft,
+ * update content/status) and the worklog (read the activity feed, add or
+ * delete one's own comment). The token stays Host-side (see lib/agent-api.js);
  * failures surface as plain text naming the AirboardError code.
+ * Contract followed: GET /api/agents/instructions, contract_version 2026-12-22.1.
  *
  * Registration follows the standard tool-plugin shape
  * (packages/experimental/tool-session-query/src/index.ts): ctx.tools.register
@@ -28,14 +30,28 @@ const STATUSES = ['draft', 'active', 'done', 'cancelled']
 /** Bounded search: the model can page with offset, not dump the index. The service caps limit at 100. */
 const SEARCH_LIMIT_DEFAULT = 10
 const SEARCH_LIMIT_MAX = 100
+/** The worklog feed: service default 100 per page, capped at 500. */
+const WORKLOG_LIMIT_DEFAULT = 100
+const WORKLOG_LIMIT_MAX = 500
 
 export const AIRBOARD_PROMPT_TEXT =
   'AirBoard is the project knowledge base: durable ADR / PRD / SPEC / PLAN / ISSUE documents, '
   + 'each with a draft → active → done/cancelled lifecycle and per-project ids like ADR-42. '
-  + 'Before designing or deciding, airboard_search prior decisions and specs; airboard_read_resource for full content. '
-  + 'Persist durable outcomes with airboard_create_resource (new resources start as draft), and revise content '
-  + '(each update appends a revision) or transition status with airboard_update_resource. '
+  + 'Before designing or deciding, airboard_search prior decisions and specs; airboard_read_resource for full content; '
+  + 'airboard_read_worklog for what happened around it (status changes with their message, comments). '
+  + 'Persist durable outcomes with airboard_create_resource (new resources start as draft; pick the kind by what the '
+  + 'document IS: a PLAN implements a SPEC, exploratory notes are RESEARCH, a single trackable item is an ISSUE; kind '
+  + 'cannot change later). Revise content (each update appends a revision) or transition status with '
+  + 'airboard_update_resource. Working state, progress, annotations and questions go in airboard_add_comment, never '
+  + 'into the content — and a comment never changes the content. '
   + 'airboard_list_projects lists the project keys every other tool addresses.'
+
+/** The contract's kind rule, condensed for the create tool (kind is immutable). */
+const KIND_GUIDANCE = 'Pick the kind by what the document IS, not by the word in the request. '
+  + 'A PLAN implements a SPEC: only the ordered Development and Test tasks realizing one SPEC '
+  + '(a roadmap, schedule or to-do list is NOT a PLAN — ask, or use ISSUE). '
+  + 'RESEARCH is for informal notes on something investigated, evaluated or tried. '
+  + 'ISSUE is one trackable piece of work or problem. When unsure, ask before creating; kind cannot change later.'
 
 /** Map one tool failure to model-facing text; never rethrow into the host. */
 function failure(error) {
@@ -47,11 +63,11 @@ function failure(error) {
 }
 
 /**
- * Register the five tools and the prompt section on a context that carries
+ * Register the tools and the prompt section on a context that carries
  * `tools` and `systemPrompt`.
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
- * @param {{ get: Function, post: Function, patch: Function }} client - AirBoard JSON client.
- * @returns {() => void} disposer removing the section and all five tools.
+ * @param {{ get: Function, post: Function, patch: Function, del: Function }} client - AirBoard JSON client.
+ * @returns {() => void} disposer removing the section and all tools.
  */
 export function registerAgentTools(ctx, client) {
   const offs = []
@@ -95,7 +111,8 @@ export function registerAgentTools(ctx, client) {
 
   register(defineTool({
     name: 'airboard_read_resource',
-    description: 'Read one resource\'s full markdown content, title, and status.',
+    description: 'Read one resource\'s full markdown content, title, and status. '
+      + 'Status history and comments are not part of it: read them with airboard_read_worklog.',
     parameters: {
       project_key: { type: 'string', required: true, description: 'Project key (see airboard_list_projects).' },
       id: { type: 'string', required: true, description: 'Resource id, e.g. ADR-42.' },
@@ -129,7 +146,7 @@ export function registerAgentTools(ctx, client) {
     description: 'Create a new resource in a project. The server allocates the id (KIND-number) and the resource starts as draft.',
     parameters: {
       project_key: { type: 'string', required: true, description: 'Project key.' },
-      kind: { type: 'string', required: true, enum: KINDS, description: 'Document kind. A PLAN implements a SPEC; use RESEARCH for exploratory notes and ISSUE for single trackable items. Kind cannot change later.' },
+      kind: { type: 'string', required: true, enum: KINDS, description: `Document kind. ${KIND_GUIDANCE}` },
       title: { type: 'string', required: true, description: 'Document title (minLength 1).' },
       markdown: { type: 'string', required: true, description: 'Full markdown body.' },
     },
@@ -146,7 +163,8 @@ export function registerAgentTools(ctx, client) {
   register(defineTool({
     name: 'airboard_update_resource',
     description: 'Revise one resource: update the markdown body (appends a revision), retitle, or transition status '
-      + '(draft → active/cancelled; active → done/cancelled).',
+      + '(draft → active/cancelled; active → done/cancelled). Use it for what the resource SAYS; '
+      + 'notes about the work itself belong in airboard_add_comment.',
     parameters: {
       project_key: { type: 'string', required: true, description: 'Project key.' },
       id: { type: 'string', required: true, description: 'Resource id, e.g. SPEC-7.' },
@@ -172,5 +190,105 @@ export function registerAgentTools(ctx, client) {
     },
   }))
 
+  register(defineTool({
+    name: 'airboard_read_worklog',
+    description: 'Read a resource\'s activity feed, oldest first: system status lines ("created as draft", '
+      + '"changed status from active to done — <close message>") and user comments (markdown, with edit time). '
+      + 'Content changes are revisions, not feed entries.',
+    parameters: {
+      project_key: { type: 'string', required: true, description: 'Project key (see airboard_list_projects).' },
+      id: { type: 'string', required: true, description: 'Resource id, e.g. ISSUE-3.' },
+      limit: { type: 'integer', description: `Entries per page (default ${WORKLOG_LIMIT_DEFAULT}, capped at ${WORKLOG_LIMIT_MAX}).` },
+      offset: { type: 'integer', description: 'Pagination offset (default 0) into the oldest-first feed.' },
+    },
+    output: TEXT_OUTPUT,
+    isConcurrencySafe: () => true,
+    execute: async (args, exec) => {
+      try {
+        const limit = Math.min(Number(args.limit) || WORKLOG_LIMIT_DEFAULT, WORKLOG_LIMIT_MAX)
+        const offset = Math.max(Number(args.offset) || 0, 0)
+        const feed = await client.get(`/api/projects/${encodeURIComponent(args.project_key)}/resources/${encodeURIComponent(args.id)}/worklog`,
+          { limit, offset }, exec?.signal)
+        return renderWorklog(args.id, Array.isArray(feed) ? feed : [], limit, offset)
+      } catch (error) { return failure(error) }
+    },
+  }))
+
+  register(defineTool({
+    name: 'airboard_add_comment',
+    description: 'Add a comment to a resource\'s activity feed: working state, progress, annotations, questions, findings. '
+      + 'Markdown; allowed in any status, incl. done/cancelled. A comment never changes the content '
+      + '(that is airboard_update_resource, a revision). Only your own token\'s comments can be edited or deleted later.',
+    parameters: {
+      project_key: { type: 'string', required: true, description: 'Project key.' },
+      id: { type: 'string', required: true, description: 'Resource id, e.g. ISSUE-3.' },
+      body: { type: 'string', required: true, description: 'Comment text (markdown, 1–20000 characters).' },
+    },
+    output: TEXT_OUTPUT,
+    execute: async (args, exec) => {
+      if (typeof args.body !== 'string' || args.body.trim() === '') {
+        return 'Nothing to add: the comment body is empty.'
+      }
+      try {
+        const comment = await client.post(`/api/projects/${encodeURIComponent(args.project_key)}/resources/${encodeURIComponent(args.id)}/comments`,
+          { body: args.body }, exec?.signal)
+        return `Added comment #${comment?.id ?? '?'} to ${args.id}`
+      } catch (error) { return failure(error) }
+    },
+  }))
+
+  register(defineTool({
+    name: 'airboard_delete_comment',
+    description: 'Delete one of your own comments from a resource\'s activity feed (permanent; the service refuses '
+      + 'other authors\' comments with 403). The comment id is the "#n" airboard_add_comment reported, or the id of a '
+      + 'kind=comment entry in airboard_read_worklog.',
+    parameters: {
+      project_key: { type: 'string', required: true, description: 'Project key.' },
+      id: { type: 'string', required: true, description: 'Resource id, e.g. ISSUE-3.' },
+      comment_id: { type: 'integer', required: true, description: 'The comment\'s numeric id in the worklog feed.' },
+    },
+    output: TEXT_OUTPUT,
+    execute: async (args, exec) => {
+      try {
+        await client.del(`/api/projects/${encodeURIComponent(args.project_key)}/resources/${encodeURIComponent(args.id)}/comments/${Number(args.comment_id)}`,
+          exec?.signal)
+        return `Deleted comment #${args.comment_id} from ${args.id}`
+      } catch (error) { return failure(error) }
+    },
+  }))
+
   return () => { for (const off of offs.reverse()) off() }
+}
+
+/**
+ * Render one worklog page as plain text the model can quote: a header line,
+ * then each entry as "<time> <author> [status] <statement>" or, for a
+ * comment, "<time> <author> (edited <time>):" followed by its markdown.
+ * Entries print in served order (oldest first); a full page ends with a paging
+ * hint so a long feed is read forward, not assumed complete.
+ * @param {string} docId - the resource's public id.
+ * @param {ReadonlyArray<Record<string, unknown>>} feed - worklog rows as served.
+ * @param {number} limit - the page size requested.
+ * @param {number} offset - the page offset requested.
+ * @returns {string} the rendered feed.
+ */
+export function renderWorklog(docId, feed, limit, offset) {
+  const blocks = []
+  for (const entry of feed) {
+    if (entry === null || typeof entry !== 'object') continue
+    const who = entry.created_by_display_name || entry.created_by_username || `user ${String(entry.created_by ?? '?')}`
+    const at = String(entry.created_at ?? '')
+    if (entry.kind === 'status') {
+      blocks.push(`${at} ${who} [status] ${String(entry.body ?? '').trim()}`)
+      continue
+    }
+    const edited = entry.edited_at ? ` (edited ${String(entry.edited_at)})` : ''
+    blocks.push(`${at} ${who}${edited}:\n${String(entry.body ?? '')}`)
+  }
+  let out = `Worklog ${docId} (${blocks.length} entries, oldest first)`
+  if (blocks.length > 0) out += `\n${blocks.join('\n\n')}`
+  if (blocks.length >= limit) {
+    out += `\n\n(${blocks.length} entries shown; call again with offset=${offset + blocks.length} to read the rest of the feed)`
+  }
+  return out
 }

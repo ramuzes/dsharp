@@ -1,6 +1,6 @@
 /**
  * Agent-surface contract tests: the upstream JSON client's error mapping, the
- * five tools' behavior over a strict fake client, and the apply() wiring
+ * tools' behavior over a strict fake client, and the apply() wiring
  * (tools + prompt section registered independently of the web server, token
  * hot-swap through credentials/reference-updated).
  */
@@ -95,16 +95,18 @@ function makeClient(handler) {
     get: async (path, query, signal) => { calls.push({ method: 'GET', path, query, signal }); return handler.get(path, query) },
     post: async (path, body, signal) => { calls.push({ method: 'POST', path, body, signal }); return handler.post(path, body) },
     patch: async (path, body, signal) => { calls.push({ method: 'PATCH', path, body, signal }); return handler.patch(path, body) },
+    del: async (path, signal) => { calls.push({ method: 'DELETE', path, signal }); return handler.del?.(path) },
   }
 }
 
 const RUN = { signal: undefined }
 
-test('registration: five tools, one prompt section, disposer removes all', () => {
+test('registration: eight tools, one prompt section, disposer removes all', () => {
   const ctx = makeCtx()
   const off = registerAgentTools(ctx, makeClient({ get: () => [], post: () => ({}), patch: () => ({}) }))
   assert.deepEqual([...ctx.registered.tools.keys()].sort(),
-    ['airboard_create_resource', 'airboard_list_projects', 'airboard_read_resource', 'airboard_search', 'airboard_update_resource'])
+    ['airboard_add_comment', 'airboard_create_resource', 'airboard_delete_comment', 'airboard_list_projects',
+      'airboard_read_resource', 'airboard_read_worklog', 'airboard_search', 'airboard_update_resource'])
   const section = ctx.registered.sections[0]
   assert.equal(section.name, 'tool:airboard')
   assert.equal(section.text, AIRBOARD_PROMPT_TEXT)
@@ -182,6 +184,88 @@ test('tool failures render as text naming the error code — never rethrow', asy
   const out = await ctx.registered.tools.get('airboard_list_projects').execute({}, RUN)
   assert.match(out, /airboard\/upstream-error HTTP 403/)
   assert.match(out, /scoped token/)
+})
+
+// --- worklog + comments (contract 2026-12-22.1) -----------------------------
+
+const WORKLOG = [
+  { id: 1, kind: 'status', body: 'created as draft', data: { event: 'created' }, created_by: 1, created_by_username: 'ramuz',
+    created_by_display_name: 'Ramuz', created_at: '2026-12-22 20:00:00', edited_at: null },
+  { id: 2, kind: 'comment', body: 'Reproduced on staging.\nNext: bisect', data: null, created_by: 1, created_by_username: 'ramuz',
+    created_by_display_name: 'Ramuz', created_at: '2026-12-22 21:00:00', edited_at: '2026-12-22 21:30:00' },
+  { id: 3, kind: 'status', body: 'changed status from draft to active', data: { event: 'status', from: 'draft', to: 'active' },
+    created_by: 1, created_by_username: 'ramuz', created_by_display_name: 'Ramuz', created_at: '2026-12-22 22:00:00', edited_at: null },
+]
+
+test('airboard_read_worklog renders the feed oldest first, status lines and comments apart', async () => {
+  const client = makeClient({ get: (path) => { assert.equal(path, '/api/projects/CORE/resources/ISSUE-3/worklog'); return WORKLOG } })
+  const ctx = makeCtx()
+  registerAgentTools(ctx, client)
+  const tool = ctx.registered.tools.get('airboard_read_worklog')
+  const out = await tool.execute({ project_key: 'CORE', id: 'ISSUE-3', limit: 999, offset: -1 }, RUN)
+  assert.deepEqual(client.calls[0].query, { limit: 500, offset: 0 }, 'limit clamped to the service cap, offset normalized')
+  const lines = out.split('\n')
+  assert.match(lines[0], /^Worklog ISSUE-3 \(3 entries, oldest first\)/)
+  assert.match(lines[1], /^2026-12-22 20:00:00 Ramuz \[status\] created as draft$/)
+  assert.match(lines[3], /^2026-12-22 21:00:00 Ramuz \(edited 2026-12-22 21:30:00\):$/)
+  assert.equal(lines[4], 'Reproduced on staging.')
+  assert.equal(lines[5], 'Next: bisect')
+  assert.ok(out.indexOf('created as draft') < out.indexOf('Reproduced on staging.'), 'oldest first, as served')
+  assert.match(out, /\[status\] changed status from draft to active$/m)
+  assert.doesNotMatch(out, /more entries/, 'a partial page does not claim more entries')
+  // A full page tells the model how to continue.
+  const full = makeClient({ get: () => Array.from({ length: 100 }, (_, i) => WORKLOG[0]) })
+  const ctx2 = makeCtx()
+  registerAgentTools(ctx2, full)
+  const paged = await ctx2.registered.tools.get('airboard_read_worklog').execute({ project_key: 'CORE', id: 'ISSUE-3' }, RUN)
+  assert.match(paged, /\(100 entries shown; call again with offset=100 to read the rest of the feed\)$/)
+})
+
+test('airboard_add_comment posts {body} and reports the allocated comment id', async () => {
+  const client = makeClient({ post: (path, body) => { assert.equal(path, '/api/projects/CORE/resources/ISSUE-3/comments'); return { ...WORKLOG[1], ...body } } })
+  const ctx = makeCtx()
+  registerAgentTools(ctx, client)
+  const out = await ctx.registered.tools.get('airboard_add_comment')
+    .execute({ project_key: 'CORE', id: 'ISSUE-3', body: '  Fixed in abc123  ' }, RUN)
+  assert.deepEqual(client.calls[0].body, { body: '  Fixed in abc123  ' }, 'body sent as written; the service trims and validates')
+  assert.equal(out, 'Added comment #2 to ISSUE-3')
+  // An all-whitespace body is refused here, without an upstream call.
+  const blank = await ctx.registered.tools.get('airboard_add_comment').execute({ project_key: 'CORE', id: 'ISSUE-3', body: ' \n ' }, RUN)
+  assert.match(blank, /comment body is empty/i)
+  assert.equal(client.calls.length, 1)
+  // Service-side validation failures surface as text, never as a throw.
+  const forbidden = makeClient({ post: () => { throw new AirboardError('airboard/upstream-error', 'AirBoard HTTP 413: comment exceeds 20000 characters', 413) } })
+  const ctx3 = makeCtx()
+  registerAgentTools(ctx3, forbidden)
+  assert.match(await ctx3.registered.tools.get('airboard_add_comment').execute({ project_key: 'CORE', id: 'ISSUE-3', body: 'x' }, RUN), /airboard\/upstream-error HTTP 413/)
+})
+
+test('airboard_delete_comment removes the caller\'s own comment and tolerates the 204', async () => {
+  const client = makeClient({
+    del: async (path) => { assert.equal(path, '/api/projects/CORE/resources/ISSUE-3/comments/2'); return null },
+  })
+  const ctx = makeCtx()
+  registerAgentTools(ctx, client)
+  const out = await ctx.registered.tools.get('airboard_delete_comment').execute({ project_key: 'CORE', id: 'ISSUE-3', comment_id: 2 }, RUN)
+  assert.equal(out, 'Deleted comment #2 from ISSUE-3')
+})
+
+test('the client maps DELETE 204 to null instead of a bad-response error', async () => {
+  const fetchImpl = async (url, init) => { fetchImpl.calls.push({ url: String(url), init }); return { ok: true, status: 204, json: async () => { throw new Error('no body') } } }
+  fetchImpl.calls = []
+  const client = createAirboardClient({ baseUrl: 'http://ab.example', tokenProvider: () => 'abt_x', fetchImpl })
+  assert.equal(await client.del('/api/projects/K/resources/ISSUE-3/comments/2'), null)
+  assert.equal(fetchImpl.calls[0].init.method, 'DELETE')
+  assert.equal(fetchImpl.calls[0].init.headers.authorization, 'Bearer abt_x')
+  assert.equal(fetchImpl.calls[0].init.headers['content-type'], undefined)
+})
+
+test('the prompt section carries the kind and content-vs-comment rules of the contract', () => {
+  assert.match(AIRBOARD_PROMPT_TEXT, /RESEARCH/)
+  assert.match(AIRBOARD_PROMPT_TEXT, /airboard_read_worklog/)
+  assert.match(AIRBOARD_PROMPT_TEXT, /airboard_add_comment/)
+  assert.match(AIRBOARD_PROMPT_TEXT, /[Cc]omment/)
+  assert.match(AIRBOARD_PROMPT_TEXT, /PLAN implements a SPEC/)
 })
 
 // --- wiring -----------------------------------------------------------------

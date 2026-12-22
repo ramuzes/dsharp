@@ -14,6 +14,9 @@
  * same-origin from the Host half's read-only proxy at /airboard, so no token
  * and no CORS are involved here. AirBoard has no push channel, so the tab
  * loads on open/navigation and refreshes through the tab's refresh command.
+ * Under the body, the pane lists the resource's attachments (served through
+ * the proxy: the bytes need the token) and its Activity feed (contract
+ * 2026-12-22.1: system status lines and user comments, oldest first).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-airboard',
@@ -93,8 +96,10 @@ window.__ModuleLoader__.load({
       }
       return extractIds(text)
     }
-    /** AirBoard's resource kinds, in the service's display order (contract 2026-12-06.3). */
+    /** AirBoard's resource kinds, in the service's display order (contract 2026-12-06.3, unchanged in 2026-12-22.1). */
     const KIND_ORDER = ['ADR', 'PRD', 'SPEC', 'PLAN', 'ISSUE', 'RESEARCH']
+    /** MIME types the service serves inline (sniffed from the bytes): the only ones shown as thumbnails. */
+    const INLINE_SAFE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
     /**
      * An attachment content URL as AirBoard's markdown_snippet writes it:
      * `…/api/projects/{key}/resources/{id}/attachments/{n}/content`, either
@@ -116,6 +121,30 @@ window.__ModuleLoader__.load({
     function proxyAttachmentUrls(markdown) {
       const origin = typeof location === 'undefined' ? '' : location.origin
       return markdown.replace(ATTACHMENT_URL, (url) => `${origin}${PROXY}${url.slice(url.indexOf('/api/'))}`)
+    }
+    /**
+     * One attachment's bytes, through this origin's proxy: the service
+     * answers them only to a bearer token or a session cookie, and the browser
+     * has neither here (the Host half attaches the token).
+     * @param {string} projectKey - the project the document lives in.
+     * @param {string} docId - the document's public id.
+     * @param {number} attachmentId - the attachment's numeric id.
+     * @returns {string} a root-relative proxy URL.
+     */
+    function proxiedContentUrl(projectKey, docId, attachmentId) {
+      return `${PROXY}/api/projects/${encodeURIComponent(projectKey)}/resources/${encodeURIComponent(docId)}/attachments/${attachmentId}/content`
+    }
+    /**
+     * Human file size the way the service prints it: "512 B", "2.0 KB", "1.0 MB".
+     * @param {unknown} bytes - the attachment's size_bytes.
+     * @returns {string} the formatted size, or '' when unknown.
+     */
+    function humanSize(bytes) {
+      const n = Number(bytes)
+      if (!Number.isFinite(n) || n < 0) return ''
+      if (n < 1024) return `${n} B`
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+      return `${(n / (1024 * 1024)).toFixed(1)} MB`
     }
     /**
      * Project key → its full resource list, as the board tab last loaded it.
@@ -151,6 +180,10 @@ window.__ModuleLoader__.load({
       bindings: '关联提交',
       mrBindings: '关联 MR',
       bindingsEmpty: '暂无关联提交',
+      attachments: '附件',
+      activity: '活动记录',
+      'activity.status': '状态',
+      'activity.edited': '已编辑于 {at}',
       collapseGroup: '折叠 {kind}',
       expandGroup: '展开 {kind}（{count} 条）',
       showMore: '显示更多（还有 {count} 条）',
@@ -204,6 +237,10 @@ window.__ModuleLoader__.load({
       bindings: 'Linked commits',
       mrBindings: 'Linked MRs',
       bindingsEmpty: 'No linked commits',
+      attachments: 'Attachments',
+      activity: 'Activity',
+      'activity.status': 'status',
+      'activity.edited': 'edited {at}',
       collapseGroup: 'Collapse {kind}',
       expandGroup: 'Expand {kind} ({count})',
       showMore: 'Show more ({count} more)',
@@ -372,9 +409,11 @@ window.__ModuleLoader__.load({
         return actions.bindCommands({ refresh })
       }, [tab, refresh])
 
-      // Detail load for the selected doc: revision roster and commit
-      // bindings. Both are cheap read-only GETs through the proxy; failures
-      // degrade (no dropdown / no commit list) instead of breaking the doc.
+      // Detail load for the selected doc: the single-resource read (its
+      // attachments), the worklog feed, the revision roster and the commit
+      // bindings. All cheap read-only GETs through the proxy; each failure
+      // degrades (no section / no dropdown) instead of breaking the doc — a
+      // pre-2026-12-22 service has no worklog and simply shows none.
       React.useEffect(() => {
         if (projectKey === null || selectedId === null) { setDoc({ phase: 'idle' }); return }
         const controller = new AbortController()
@@ -382,20 +421,24 @@ window.__ModuleLoader__.load({
         setDoc({ phase: 'loading' })
         const base = `/api/projects/${encodeURIComponent(projectKey)}/resources/${encodeURIComponent(selectedId)}`
         Promise.all([
+          apiFetch(base, controller.signal).catch(() => null),
+          apiFetch(`${base}/worklog`, controller.signal).catch(() => []),
           apiFetch(`${base}/revisions`, controller.signal).catch(() => []),
           apiFetch(`${base}/bindings`, controller.signal).catch(() => []),
           apiFetch(`${base}/mr-bindings`, controller.signal).catch(() => []),
-        ]).then(([revisions, bindings, mrBindings]) => {
+        ]).then(([detail, worklog, revisions, bindings, mrBindings]) => {
           if (!alive) return
           setDoc({
             phase: 'ready',
+            attachments: Array.isArray(detail?.attachments) ? detail.attachments : [],
+            worklog: Array.isArray(worklog) ? worklog : [],
             revisions: Array.isArray(revisions) ? revisions : [],
             bindings: Array.isArray(bindings) ? bindings : [],
             mrBindings: Array.isArray(mrBindings) ? mrBindings : [],
             rev: null,
             content: null,
           })
-        }).catch(() => { if (alive) setDoc({ phase: 'ready', revisions: [], bindings: [], mrBindings: [], rev: null, content: null }) })
+        }).catch(() => { if (alive) setDoc({ phase: 'ready', attachments: [], worklog: [], revisions: [], bindings: [], mrBindings: [], rev: null, content: null }) })
         return () => { alive = false; controller.abort() }
       }, [projectKey, selectedId, tick, navRevision])
 
@@ -560,8 +603,83 @@ window.__ModuleLoader__.load({
                   }, `r${String(entry.rev)}${entry.rev === latestRev ? t('revLatest') : ''}`)))
                   : null),
               h(MarkdownText, { text: proxyAttachmentUrls(viewingLatest ? (selected.content_markdown ?? '') : (doc.content ?? '')), labels }),
+              doc.phase === 'ready' ? buildAttachments(t, projectKey, selected.id, doc.attachments) : null,
+               doc.phase === 'ready' ? buildActivity(t, doc.worklog, labels) : null,
               doc.phase === 'ready' ? buildMrFooter(t, doc.mrBindings) : null,
               doc.phase === 'ready' ? buildBindingsFooter(t, doc.bindings) : null)))
+    }
+
+    /**
+     * The attachments section: every file on the resource, each opening its
+     * bytes through the proxy. Images the service serves inline get a
+     * thumbnail; everything else (PDF, zip, …) is a plain link — the service
+     * forces those to a download, and the viewer never inlines them.
+     * Hidden when the resource has no attachments.
+     * @param {Function} t - translator.
+     * @param {string} projectKey - the project the document lives in.
+     * @param {string} docId - the document's public id.
+     * @param {ReadonlyArray<Record<string, unknown>>} attachments - the single-resource read's `attachments`.
+     */
+    function buildAttachments(t, projectKey, docId, attachments) {
+      const files = (Array.isArray(attachments) ? attachments : [])
+        .filter((file) => file !== null && typeof file === 'object' && Number.isInteger(file.id) && file.id > 0)
+      if (files.length === 0) return null
+      return h('section', { className: 'airboard-bindings', 'data-airboard-attachments': String(files.length) },
+               h('div', { className: 'airboard-bindings-head' }, t('attachments')),
+         h('ul', { className: 'airboard-att-list' }, files.map((file) => {
+          const href = proxiedContentUrl(projectKey, docId, file.id)
+          const name = String(file.filename ?? `attachment-${file.id}`)
+          const size = humanSize(file.size_bytes)
+          const inline = INLINE_SAFE.has(String(file.mime_type))
+          return h('li', { className: 'airboard-att', key: file.id, 'data-airboard-attachment': String(file.id) },
+            h('a', { className: 'airboard-att-link', href, target: '_blank', rel: 'noreferrer', title: name },
+              inline ? h('img', { className: 'airboard-thumb', src: href, alt: name, loading: 'lazy' }) : null,
+              h('span', { className: 'airboard-att-name' }, name)),
+            size === '' ? null : h('span', { className: 'airboard-att-size' }, size))
+        })))
+    }
+
+    /**
+     * The Activity section (contract 2026-12-22.1): the resource's worklog,
+     * oldest first as served. A `status` row is a system statement shown as
+     * one labelled line; a `comment` row is a user's markdown through the
+     * shared renderer (its attachment URLs proxied like the body's), marked
+     * when edited. Rows of an unknown kind print their body as plain text.
+     * Hidden when the feed is empty or unavailable.
+     * @param {Function} t - translator.
+     * @param {ReadonlyArray<Record<string, unknown>>} worklog - feed rows as served.
+     * @param {{code: object, footnotes: string}} labels - markdown renderer chrome.
+     */
+    function buildActivity(t, worklog, labels) {
+      const rows = (Array.isArray(worklog) ? worklog : [])
+        .filter((row) => row !== null && typeof row === 'object' && row.id !== undefined && row.id !== null)
+      if (rows.length === 0) return null
+      return h('section', { className: 'airboard-bindings', 'data-airboard-activity': String(rows.length) },
+        h('div', { className: 'airboard-bindings-head' }, t('activity')),
+        rows.map((row) => {
+          const isStatus = row.kind === 'status'
+          const isComment = row.kind === 'comment'
+          const who = String(row.created_by_display_name || row.created_by_username || `user ${String(row.created_by ?? '?')}`)
+          const at = String(row.created_at ?? '').replace('T', ' ').slice(0, 16)
+          const body = String(row.body ?? '')
+          return h('div', {
+            className: `airboard-entry${isStatus ? ' airboard-entry-status' : ''}`,
+            key: String(row.id),
+            'data-airboard-entry': String(row.id),
+            'data-kind': String(row.kind ?? ''),
+            'data-at': String(row.created_at ?? ''),
+            'data-edited': row.edited_at === undefined || row.edited_at === null || row.edited_at === '' ? null : String(row.edited_at),
+          },
+            h('div', { className: 'airboard-entry-head' },
+              h('span', { className: 'airboard-entry-author' }, who),
+              at === '' ? null : h('span', { className: 'airboard-entry-at' }, at),
+              isStatus ? h('span', { className: 'airboard-entry-kind' }, t('activity.status')) : null,
+              row.edited_at ? h('span', { className: 'airboard-entry-edited' },
+                t('activity.edited', { at: String(row.edited_at).replace('T', ' ').slice(0, 16) })) : null),
+            isComment
+              ? h(MarkdownText, { text: proxyAttachmentUrls(body), labels })
+              : h('div', { className: 'airboard-entry-body' }, body))
+        }))
     }
 
     /**
@@ -673,6 +791,21 @@ window.__ModuleLoader__.load({
 .airboard-binding-link:hover { text-decoration: underline; }
 .airboard-binding-sha { font-family: var(--dsw-alias-font-mono, monospace); color: var(--dsw-alias-label-secondary); }
 .airboard-binding-empty { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.airboard-att-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.airboard-att { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.airboard-att-link { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--dsw-alias-label-link, inherit); text-decoration: none; }
+.airboard-att-link:hover { text-decoration: underline; }
+.airboard-att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.airboard-att-size { flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.airboard-thumb { height: 4rem; width: auto; max-width: 10rem; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); object-fit: cover; }
+.airboard-entry { padding: 6px 0; font-size: 12px; border-top: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2)); }
+.airboard-entry:first-of-type { border-top: none; }
+.airboard-entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.airboard-entry-author { font-weight: 600; }
+.airboard-entry-at { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.airboard-entry-kind { font-size: 11px; font-style: italic; color: var(--dsw-alias-label-secondary); }
+.airboard-entry-edited { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.airboard-entry-status .airboard-entry-body { color: var(--dsw-alias-label-secondary); }
 .airboard-scroll { flex: 1; min-height: 0; overflow: auto; padding: 6px 4px 16px; }
 .airboard-group { margin: 0 0 6px; }
 .airboard-group-head { display: flex; align-items: baseline; justify-content: flex-start; gap: 8px; width: 100%; padding: 8px 8px 2px; border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }

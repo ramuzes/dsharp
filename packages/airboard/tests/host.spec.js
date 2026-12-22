@@ -67,6 +67,8 @@ test('resolveProxyRequest allows the read-only GET surface', () => {
     // Attachments (contract 2026-12-06.3): the list and one attachment's bytes.
     '/airboard/api/projects/CORE/resources/ADR-1/attachments',
     '/airboard/api/projects/CORE/resources/ADR-1/attachments/3/content',
+    // Worklog (contract 2026-12-22.1): the resource's activity feed.
+    '/airboard/api/projects/CORE/resources/ADR-1/worklog',
     '/airboard/api/search',
   ]
   for (const url of allowed) {
@@ -98,6 +100,13 @@ test('resolveProxyRequest rejects writes, foreign paths, and extra segments', ()
     ['POST', '/airboard/api/projects/CORE/resources/ADR-1/attachments'],
     ['DELETE', '/airboard/api/projects/CORE/resources/ADR-1/attachments/3'],
     ['GET', '/airboard/api/projects/CORE/resources/ADR-1/attachments/3'],
+    // Comments are writes (or someone else's to delete): the viewer stays
+    // read-only, so nothing under /comments is proxied.
+    ['POST', '/airboard/api/projects/CORE/resources/ADR-1/comments'],
+    ['PATCH', '/airboard/api/projects/CORE/resources/ADR-1/comments/5'],
+    ['DELETE', '/airboard/api/projects/CORE/resources/ADR-1/comments/5'],
+    ['GET', '/airboard/api/projects/CORE/resources/ADR-1/comments'],
+    ['GET', '/airboard/api/projects/CORE/resources/ADR-1/worklog/3'],
     ['GET', '/airboard/api/projects/A/B'],
     ['GET', '/airboard/api/projects/CORE/resources/ADR-1/nope'],
     ['GET', '/airboard'],
