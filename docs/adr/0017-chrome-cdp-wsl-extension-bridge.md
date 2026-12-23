@@ -65,8 +65,16 @@ check in `extensionContextFactory.ts`, which runs before any relay exists.
 ## Consequences
 
 - Each new Session opens one connect page in the host Chrome, which becomes
-  that Session's first tab in a client-named tab group; when the Session ends
-  the group stays as a grey orphan until the user closes it.
+  that Session's first tab in a client-named tab group.
+  *Revised 2026-12-23 (0.5.0):* the pinned server requests no cleanup, so
+  those groups accumulated - four collapsed identically named groups were
+  found on the reference machine. The shim now supplies the extension's own
+  `closeTabsOnDisconnect=true`, `resumeSession=true` and `tabGroupTitle`
+  parameters: a Session's tabs close when it ends, the empty group
+  disappears, and a leftover group of the same title is adopted rather than
+  duplicated. `CHROME_CDP_WIN_KEEP_TABS=1` keeps pages for "open this for
+  me" work. Verified live: a kept tab survived its Session and was adopted
+  and finally closed by the next one, with no tab or group left behind.
 - Without the extension token the connect page waits for a click in the
   browser and the relay never times out (upstream behavior), so the token is
   the expected configuration for this mode.

@@ -33,6 +33,10 @@
 #   CHROME_CDP_WIN_POWERSHELL       path of powershell.exe
 #   CHROME_CDP_WIN_READY_TIMEOUT_S  readiness budget in seconds (default 20)
 #   CHROME_CDP_WIN_BRIDGE_LOG       log file; '' disables it
+#   CHROME_CDP_WIN_TAB_GROUP_TITLE  tab-group title the extension files the
+#                                    Session's tabs under (default DSH)
+#   CHROME_CDP_WIN_KEEP_TABS        '1' keeps the Session's tabs open after the
+#                                    disconnect; by default they are closed
 #
 # Exit codes: 2 not a connect page / no relay port, 3 no Windows interop,
 #             4 relay never reachable from the Windows side, 5 no chrome.exe.
@@ -86,6 +90,42 @@ case "$CHROME_CDP_WIN_READY_TIMEOUT_S" in
     exit 2
     ;;
 esac
+
+# Connect-page parameters the pinned @playwright/mcp 0.0.86 does not set
+# (extension 0.7.0, lib/ui/connect.js). Without them the extension keeps the
+# Session's blank tab after the disconnect and leaves its group as a grey
+# orphan the next connection does not recognise, so identically named groups
+# pile up. With them: the Session's tabs close when the relay goes away (an
+# empty group disappears by itself), and a leftover grey group of the same
+# title is adopted instead of duplicated. A parameter already present - set by
+# upstream or spelled out in the URL - is never duplicated or overridden.
+has_param() {
+  case "$href" in *[?\&]"$1="*) return 0 ;; esac
+  return 1
+}
+add_param() {
+  href="$href&$1=$2"
+}
+urlencode() {
+  encoded=
+  rest=$1
+  while [ -n "$rest" ]; do
+    first=${rest%"${rest#?}"}
+    rest=${rest#?}
+    case "$first" in
+      [A-Za-z0-9._~-]) encoded="$encoded$first" ;;
+      *) encoded="$encoded$(printf '%s' "$first" | od -An -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF' | sed 's/../%&/g')" ;;
+    esac
+  done
+  printf '%s' "$encoded"
+}
+if ! has_param tabGroupTitle; then
+  add_param tabGroupTitle "$(urlencode "${CHROME_CDP_WIN_TAB_GROUP_TITLE:-DSH}")"
+fi
+has_param resumeSession || add_param resumeSession true
+if [ "${CHROME_CDP_WIN_KEEP_TABS:-0}" != "1" ]; then
+  has_param closeTabsOnDisconnect || add_param closeTabsOnDisconnect true
+fi
 
 powershell="${CHROME_CDP_WIN_POWERSHELL:-}"
 if [ -z "$powershell" ]; then

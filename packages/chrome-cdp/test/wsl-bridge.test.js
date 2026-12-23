@@ -62,8 +62,11 @@ test('the shim waits until the relay port is reachable from Windows, then hands 
   const result = runShim(fake, ['--user-data-dir=/home/me/pw-profile', '--profile-directory=Profile 1', hrefFor(45729)])
   assert.equal(result.status, 0, result.stderr)
   assert.ok(fake.calls() >= 3, `probed until reachable (calls=${fake.calls()})`)
-  assert.equal(fake.launched(), `--profile-directory=Profile 1\n${hrefFor(45729)}\n`,
-    'the connect page is the last argument; --profile-directory passes through, a Linux --user-data-dir does not')
+  const launched = fake.launched().split('\n')
+  assert.equal(launched[0], '--profile-directory=Profile 1',
+    '--profile-directory passes through and a Linux --user-data-dir does not')
+  assert.ok(launched[1].startsWith(hrefFor(45729)), 'the connect page is the last argument, upstream params intact')
+  assert.equal(launched.length, 3, 'exactly one profile arg and one href')
 })
 
 test('the shim refuses anything that is not the extension connect page', () => {
@@ -113,4 +116,61 @@ test('a connect page without a loopback relay port is refused', () => {
   assert.equal(result.status, 2, result.stderr)
   assert.equal(fake.calls(), 0)
   assert.equal(fake.launched(), null)
+})
+
+/**
+ * The pinned @playwright/mcp 0.0.86 sets neither closeTabsOnDisconnect nor
+ * resumeSession/tabGroupTitle. Without them the extension (0.7.0) keeps the
+ * Session's blank tab after the disconnect and leaves its group as a grey
+ * orphan that the next connection does not recognise, so identically named
+ * groups pile up. The shim supplies the three parameters.
+ */
+const launchedHref = (fake) => {
+  const lines = (fake.launched() ?? '').split('\n')
+  return lines[lines.length - 2] ?? '' // the href is the last argument, before the trailing newline
+}
+const paramCount = (href, name) => href.split(`&${name}=`).length - 1
+
+test('the shim asks the extension to close the Session tabs on disconnect and to reuse a same-named group', () => {
+  const fake = fakeWindows()
+  const result = runShim(fake, [hrefFor(45729)])
+  assert.equal(result.status, 0, result.stderr)
+  const href = launchedHref(fake)
+  assert.ok(href.startsWith(hrefFor(45729)), 'upstream URL comes first, untouched')
+  assert.equal(paramCount(href, 'tabGroupTitle'), 1)
+  assert.ok(href.includes('&tabGroupTitle=DSH'), 'a stable group title so a leftover group can be recognised')
+  assert.ok(href.includes('&resumeSession=true'), 'adopt the existing grey group of that title instead of creating another')
+  assert.ok(href.includes('&closeTabsOnDisconnect=true'), 'close the Session tabs (the blank page included) when the relay goes away')
+  assert.equal(paramCount(href, 'resumeSession'), 1)
+  assert.equal(paramCount(href, 'closeTabsOnDisconnect'), 1)
+})
+
+test('parameters upstream or the user already supplied are never duplicated or overridden', () => {
+  const fake = fakeWindows()
+  const result = runShim(fake, [`${hrefFor(45729)}&tabGroupTitle=Paper%20Trade&resumeSession=false`])
+  assert.equal(result.status, 0, result.stderr)
+  const href = launchedHref(fake)
+  assert.equal(paramCount(href, 'tabGroupTitle'), 1)
+  assert.ok(href.includes('&tabGroupTitle=Paper%20Trade'), 'the upstream title wins')
+  assert.ok(href.includes('&resumeSession=false'), 'an explicit resumeSession is left alone')
+  assert.ok(href.includes('&closeTabsOnDisconnect=true'), 'the cleanup parameter is still supplied')
+})
+
+test('CHROME_CDP_WIN_KEEP_TABS=1 leaves the Session tabs open on disconnect', () => {
+  // For "open this page for me" tasks the pages must outlive the Session.
+  const fake = fakeWindows()
+  const result = runShim(fake, [hrefFor(45729)], { CHROME_CDP_WIN_KEEP_TABS: '1' })
+  assert.equal(result.status, 0, result.stderr)
+  const href = launchedHref(fake)
+  assert.ok(!href.includes('closeTabsOnDisconnect='), 'no cleanup parameter at all: the extension default (keep) applies')
+  assert.ok(href.includes('&resumeSession=true'))
+})
+
+test('a custom group title is percent-encoded into the URL', () => {
+  const fake = fakeWindows()
+  const result = runShim(fake, [hrefFor(45729)], { CHROME_CDP_WIN_TAB_GROUP_TITLE: 'DSH 账本-1' })
+  assert.equal(result.status, 0, result.stderr)
+  const href = launchedHref(fake)
+  assert.ok(href.includes('&tabGroupTitle=DSH%20%E8%B4%A6%E6%9C%AC-1'), href.slice(-80))
+  assert.ok(!/[^\x21-\x7e]/.test(href), 'the href handed to chrome.exe is pure ASCII')
 })

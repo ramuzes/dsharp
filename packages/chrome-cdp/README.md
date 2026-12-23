@@ -94,10 +94,24 @@ late, and the extension dials once), then starts `chrome.exe`.
 non-standard `chrome.exe`), `CHROME_CDP_WIN_POWERSHELL`,
 `CHROME_CDP_WIN_READY_TIMEOUT_S` (readiness budget, default 20),
 `CHROME_CDP_WIN_BRIDGE_LOG` (diagnostics file; default
-`<tempdir>/chrome-cdp-wsl-bridge.log`). `env.PLAYWRIGHT_MCP_EXECUTABLE_PATH`
+`<tempdir>/chrome-cdp-wsl-bridge.log`), `CHROME_CDP_WIN_TAB_GROUP_TITLE`
+(tab-group title, default `DSH`) and `CHROME_CDP_WIN_KEEP_TABS` (see below).
+`env.PLAYWRIGHT_MCP_EXECUTABLE_PATH`
 must not be set in this mode: the plugin supplies that hook itself, and a
 load that tries to fails with a precise error. Each new Session opens one
 connect page in the host Chrome, which becomes that Session's first tab.
+
+**Tabs and tab groups.** The extension files a Session's tabs under one named,
+coloured tab group. By default the pinned `@playwright/mcp` asks for none of
+the cleanup, so every Session left its blank tab behind in a grey group, and
+identically named groups piled up. The shim adds the extension's own
+parameters: when a Session ends (its MCP child exits: the Session is closed or
+the host stops - not merely when a turn finishes) the extension closes that
+Session's tabs and the empty group disappears, and a leftover grey group of
+the same title is adopted by the next Session instead of duplicated. For
+"open this page for me" work set `env.CHROME_CDP_WIN_KEEP_TABS=1`: the pages
+then outlive the Session. Groups left by earlier versions keep their old
+title and are not recognised; close them once by hand.
 
 ## Security
 
