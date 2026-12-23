@@ -212,3 +212,35 @@ test('each engine gets its own auto-approve list, and the policy all overrides i
   wireChromeCdp(strict.ctx, { ...baseConfig, mode: 'extension', endpoint: undefined, approvalPolicy: 'all' }, { mountPerSession: () => {} })
   assert.equal((await strict.calls.events['tools/pre-execute'][0].fn({ name: TOOL_PREFIX + 'browser_click' }, next)).kind, 'ask')
 })
+
+const bridged = () => ({ ...baseConfig, mode: 'extension-wsl', endpoint: undefined })
+
+test('extension-wsl: the tab-group title and the keep-tabs switch reach the bridge per mount, read live', async () => {
+  const { ctx } = makeCtx()
+  const mounts = []
+  const cfg = bridged()
+  wireChromeCdp(ctx, cfg, { mountPerSession: (c, o) => mounts.push(o) })
+  assert.deepEqual(await mounts[0].resolveEnv(), {}, 'defaults inject nothing: the shim defaults apply (title DSH, close on disconnect)')
+  assert.equal(mounts[0].env?.CHROME_CDP_WIN_TAB_GROUP_TITLE, undefined, 'nothing is baked into the wiring-time env either')
+  cfg.tabGroupTitle = '  我的工作组  '
+  cfg.keepTabs = true
+  assert.deepEqual(await mounts[0].resolveEnv(), {
+    CHROME_CDP_WIN_TAB_GROUP_TITLE: '我的工作组', CHROME_CDP_WIN_KEEP_TABS: '1',
+  }, 'read per mount, so a card edit reaches the next Session without a plugin reload')
+  cfg.keepTabs = false
+  assert.deepEqual(await mounts[0].resolveEnv(), { CHROME_CDP_WIN_TAB_GROUP_TITLE: '我的工作组' }, 'switch off adds nothing')
+  // Volatile fields arrive as references on the host (wire.js readVolatile).
+  cfg.tabGroupTitle = { get: () => 'wrapped' }
+  cfg.keepTabs = { get: () => true }
+  assert.deepEqual(await mounts[0].resolveEnv(), { CHROME_CDP_WIN_TAB_GROUP_TITLE: 'wrapped', CHROME_CDP_WIN_KEEP_TABS: '1' })
+  cfg.tabGroupTitle = '   '
+  cfg.keepTabs = { get: () => false }
+  assert.deepEqual(await mounts[0].resolveEnv(), {}, 'a blank title falls back to the shim default')
+})
+
+test('tab-group settings never reach a mode without the bridge', async () => {
+  const { ctx } = makeCtx()
+  const mounts = []
+  wireChromeCdp(ctx, { ...baseConfig, mode: 'extension', endpoint: undefined, tabGroupTitle: 'X', keepTabs: true }, { mountPerSession: (c, o) => mounts.push(o) })
+  assert.deepEqual(await mounts[0].resolveEnv(), {})
+})

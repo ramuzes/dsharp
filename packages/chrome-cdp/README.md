@@ -29,6 +29,8 @@ desktop distributions.
 | `approvalPolicy` | sensitive | sensitive (read-only and auto-approved tools pass, everything else asks per call) / all (everything asks) / none (nothing asks). |
 | `readOnlyTools` | *(engine list)* | Never mutates browser state; passes under `sensitive`. Empty = the engine's defaults; a non-empty list replaces them wholesale. |
 | `autoApproveTools` | *(engine list)* | Routine page interaction that passes under `sensitive` (see below). Same contract: empty = the engine's defaults; a non-empty list replaces them wholesale. |
+| `tabGroupTitle` | DSH | extension-wsl only: name of the tab group the Windows Chrome files the Session's tabs under. Empty uses the default. Live: applies to the next Session. |
+| `keepTabs` | false | extension-wsl only: keep the Session's tabs after it ends instead of closing them. Live: applies to the next Session. |
 | `toolCallTimeoutMs` | - | Per-call timeout. |
 
 Playwright read-only defaults: browser_snapshot, browser_console_messages,
@@ -108,10 +110,14 @@ identically named groups piled up. The shim adds the extension's own
 parameters: when a Session ends (its MCP child exits: the Session is closed or
 the host stops - not merely when a turn finishes) the extension closes that
 Session's tabs and the empty group disappears, and a leftover grey group of
-the same title is adopted by the next Session instead of duplicated. For
-"open this page for me" work set `env.CHROME_CDP_WIN_KEEP_TABS=1`: the pages
-then outlive the Session. Groups left by earlier versions keep their old
-title and are not recognised; close them once by hand.
+the same title is adopted by the next Session instead of duplicated. Both
+settings are on the Plugins card (`tabGroupTitle`, `keepTabs`, shown in
+extension-wsl mode) and take effect for the next Session; for "open this page
+for me" work switch `keepTabs` on so the pages outlive the Session. The
+`env` names below still work when the matching card field is left empty or
+off; a card value wins over a same-named `env` entry. Groups left by earlier
+versions keep their old title and are not recognised; close them once by
+hand.
 
 ## Security
 

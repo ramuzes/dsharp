@@ -51,6 +51,12 @@ export const Config = Schema.object({
   // asking (ADR-0018). Same contract as readOnlyTools: empty = the engine's
   // documented defaults; a non-empty list replaces them wholesale.
   autoApproveTools: Schema.array(String).default([]).volatile(),
+  // extension-wsl: how the Windows Chrome files the Session's tabs
+  // (lib/wsl-bridge.sh). Volatile and resolved per Session mount, so an edit
+  // reaches the next Session without a plugin reload. An empty title uses the
+  // shim default; the switch off leaves the "close on disconnect" default.
+  tabGroupTitle: Schema.string().volatile(),
+  keepTabs: Schema.boolean().default(false).volatile(),
   toolCallTimeoutMs: Schema.number().min(1),
 })
 

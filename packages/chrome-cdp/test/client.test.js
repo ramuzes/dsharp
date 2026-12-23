@@ -259,7 +259,7 @@ test('apply registers the dictionary, the bundle config card slot, and the chrom
     const dict = captured.locale[0].dicts[key]
     assert.ok(dict, key)
     assert.equal(typeof dict['config.summary'], 'string')
-    for (const field of ['server', 'mode', 'endpoint', 'channel', 'approvalPolicy', 'readOnlyTools', 'autoApproveTools', 'toolCallTimeoutMs', 'extensionToken']) {
+    for (const field of ['server', 'mode', 'endpoint', 'channel', 'approvalPolicy', 'readOnlyTools', 'autoApproveTools', 'toolCallTimeoutMs', 'extensionToken', 'tabGroupTitle', 'keepTabs']) {
       assert.equal(typeof dict[`config.${field}`], 'string', `${key} config.${field}`)
       assert.equal(typeof dict[`config.${field}Hint`], 'string', `${key} config.${field}Hint`)
     }
@@ -573,6 +573,18 @@ test('field specs mirror the host Config schema', () => {
   assert.deepEqual(auto.parse('  '), { kind: 'clear' }, 'blank list re-inherits the default set')
 
   // toolCallTimeoutMs: number with the schema's min(1).
+  // tabGroupTitle: free text, clearable (empty re-inherits the shim default).
+  const title = specOf('tabGroupTitle')
+  assert.deepEqual(title.parse(' 我的工作组 '), { kind: 'set', value: '我的工作组' })
+  assert.deepEqual(title.parse(''), { kind: 'clear' })
+  // keepTabs: a two-option select stored as a boolean.
+  const keep = specOf('keepTabs')
+  assert.equal(keep.format(true), 'keep')
+  assert.equal(keep.format(false), '')
+  assert.equal(keep.format(undefined), '')
+  assert.deepEqual(keep.parse('keep'), { kind: 'set', value: true })
+  assert.deepEqual(keep.parse(''), { kind: 'clear' }, 'the default option clears back to "close on disconnect"')
+  assert.equal(keep.parse('yes'), undefined, 'only the two offered values are legal')
   const timeout = specOf('toolCallTimeoutMs')
   assert.equal(timeout.format(45000), '45000')
   assert.deepEqual(timeout.parse('45000'), { kind: 'set', value: 45000 })
@@ -638,5 +650,48 @@ test('extension-wsl is offered for playwright, staged as legal, and labelled in 
   const off = face.hooks.config.subscribe(() => {})
   face.edit('mode', 'extension-wsl') // the fake form's unset engine resolves to playwright
   assert.equal(face.hooks.config.getSnapshot().mode.invalid, false, 'legal for the default engine')
+  off()
+})
+
+test('extension-wsl reveals the tab-group title field and the keep-tabs switch; other modes hide them', () => {
+  const captured = applyWith(boot(makeFakeReact().react).plugin)
+  const card = captured.slots[0].entry
+  const face = card.declaration.inject()
+  const off = face.hooks.config.subscribe(() => {})
+  const t = (key) => key
+  const render = () => {
+    const state = face.hooks.config.getSnapshot()
+    return expand(card.component({ view: 'page', t, useConfig: (selector) => selector(state), edit: face.edit, resetField: face.resetField, save: face.save, discard: face.discard }))
+  }
+  const has = (tree, predicate) => tree.some(predicate)
+  // The fake form's stored mode is url: the settings have no effect there, so the card does not show them.
+  let tree = render()
+  assert.ok(!has(tree, (node) => node.props?.id === 'chrome-cdp-config-tab-group-title'), 'title field hidden outside extension-wsl')
+  assert.ok(!has(tree, (node) => node.props?.id === 'chrome-cdp-config-keep-tabs'), 'keep-tabs switch hidden outside extension-wsl')
+
+  face.edit('mode', 'extension-wsl')
+  tree = render()
+  const title = tree.find((node) => node.type === SettingsValueField && node.props.id === 'chrome-cdp-config-tab-group-title')
+  assert.ok(title, 'title field rendered in extension-wsl')
+  const keep = tree.find((node) => node.type === 'select' && node.props.id === 'chrome-cdp-config-keep-tabs')
+  assert.ok(keep, 'keep-tabs switch rendered in extension-wsl')
+  assert.deepEqual(optionValues(keep), ['', 'keep'], 'the default option plus one explicit choice')
+
+  title.props.onEdit(' 我的工作组 ')
+  assert.equal(face.hooks.config.getSnapshot().tabGroupTitle.text, ' 我的工作组 ')
+  keep.props.onChange({ target: { value: 'keep' } })
+  const staged = face.hooks.config.getSnapshot().keepTabs
+  assert.equal(staged.text, 'keep')
+  assert.equal(staged.invalid, false)
+  assert.equal(staged.overridden, true, 'a staged "keep" previews as an override of the default')
+
+  // Status: the per-mount values are reported next to the mounted connection facts.
+  const element = card.component({ view: 'page', t, useConfig: (selector) => selector(face.hooks.config.getSnapshot()) })
+  const section = JSON.stringify(element.children[0].type({
+    t, refresh: () => {}, form: {},
+    status: { mode: 'extension-wsl', server: 'playwright', approvalPolicy: 'sensitive', exclusive: true, tabGroupTitle: 'DSH', keepTabs: false },
+  }))
+  assert.ok(section.includes('status.tabGroupTitle') && section.includes('"DSH"'), 'status names the effective group title')
+  assert.ok(section.includes('status.keepTabsNo'), 'status says tabs close on disconnect')
   off()
 })

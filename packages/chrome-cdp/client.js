@@ -62,6 +62,12 @@ window.__ModuleLoader__.load({
       'config.readOnlyTools': '只读工具清单',
       'config.readOnlyToolsHint': '工具名以空格、逗号或换行分隔；留空恢复默认清单。sensitive 策略下清单内工具免确认',
       'config.autoApproveTools': '自动放行操作清单',
+      'config.tabGroupTitle': '标签组名称',
+      'config.tabGroupTitleHint': '仅 extension-wsl 模式：Windows Chrome 里收纳本会话标签页的分组名；留空使用默认值 DSH。对新会话生效',
+      'config.keepTabs': '会话结束后保留标签页',
+      'config.keepTabsHint': '仅 extension-wsl 模式：默认在会话结束时关闭该会话的标签页，分组随之消失；选择保留则页面留在原处，由下一个会话继续使用。对新会话生效',
+      'config.keepTabs.default': '默认：会话结束时关闭标签页',
+      'config.keepTabs.keep': '保留标签页',
       'config.autoApproveToolsHint': '工具名以空格、逗号或换行分隔；留空恢复默认清单。sensitive 策略下清单内的页面交互免确认（默认含点击、悬停、输入、按键等）；导航与执行脚本仍需确认',
       'config.toolCallTimeoutMs': '工具调用超时（毫秒）',
       'config.toolCallTimeoutMsHint': '不小于 1 的毫秒数；留空使用上游默认。结构字段，保存后重载插件生效',
@@ -98,6 +104,10 @@ window.__ModuleLoader__.load({
       'status.approvalPolicy': '审批策略',
       'status.readOnlyToolCount': '只读工具数',
       'status.autoApproveToolCount': '自动放行操作数',
+      'status.tabGroupTitle': '标签组名称',
+      'status.keepTabs': '会话结束后保留标签页',
+      'status.keepTabsYes': '是',
+      'status.keepTabsNo': '否（关闭标签页）',
       'status.serverEntry': 'MCP 服务入口',
       'status.exclusive': '独占挂载',
       'status.exclusiveYes': '是',
@@ -121,6 +131,12 @@ window.__ModuleLoader__.load({
       'config.readOnlyTools': 'Read-only tool list',
       'config.readOnlyToolsHint': 'Tool names separated by spaces, commas, or new lines; empty restores the default list. Under the sensitive policy these tools skip approval',
       'config.autoApproveTools': 'Auto-approved interaction list',
+      'config.tabGroupTitle': 'Tab group title',
+      'config.tabGroupTitleHint': 'extension-wsl only: the name of the tab group the Windows Chrome files this Session’s tabs under; empty uses the default DSH. Applies to new Sessions',
+      'config.keepTabs': 'Keep tabs after the Session',
+      'config.keepTabsHint': 'extension-wsl only: by default the Session’s tabs close when it ends and the group disappears; keep them to leave the pages in place for the next Session. Applies to new Sessions',
+      'config.keepTabs.default': 'Default: close tabs when the Session ends',
+      'config.keepTabs.keep': 'Keep tabs',
       'config.autoApproveToolsHint': 'Tool names separated by spaces, commas, or new lines; empty restores the default list. Under the sensitive policy these page interactions skip approval (defaults cover click, hover, type, key presses and the like); navigation and script execution still ask',
       'config.toolCallTimeoutMs': 'Tool call timeout (ms)',
       'config.toolCallTimeoutMsHint': 'Milliseconds, at least 1; empty uses the upstream default. Structural: takes effect after plugin reload',
@@ -157,6 +173,10 @@ window.__ModuleLoader__.load({
       'status.approvalPolicy': 'Approval policy',
       'status.readOnlyToolCount': 'Read-only tools',
       'status.autoApproveToolCount': 'Auto-approved interaction',
+      'status.tabGroupTitle': 'Tab group title',
+      'status.keepTabs': 'Keep tabs after Session',
+      'status.keepTabsYes': 'yes',
+      'status.keepTabsNo': 'no (tabs close)',
       'status.serverEntry': 'MCP server entry',
       'status.exclusive': 'Exclusive mount',
       'status.exclusiveYes': 'yes',
@@ -205,6 +225,7 @@ window.__ModuleLoader__.load({
     const ChannelField = textField('channel', 'chrome-cdp-config-channel')
     const ReadOnlyToolsField = textField('readOnlyTools', 'chrome-cdp-config-read-only-tools')
     const AutoApproveToolsField = textField('autoApproveTools', 'chrome-cdp-config-auto-approve-tools')
+    const TabGroupTitleField = textField('tabGroupTitle', 'chrome-cdp-config-tab-group-title')
     const ToolCallTimeoutMsField = textField('toolCallTimeoutMs', 'chrome-cdp-config-tool-call-timeout-ms', { numeric: true })
 
     /**
@@ -394,6 +415,19 @@ window.__ModuleLoader__.load({
       },
     }
     const timeoutBase = settingsNumberField('toolCallTimeoutMs')
+    // keepTabs: a two-option select (the primitives ship no checkbox) stored
+    // as a boolean; the default option clears back to "close on disconnect".
+    const keepTabsField = {
+      field: 'keepTabs',
+      format: (value) => value === true ? 'keep' : '',
+      parse: (text) => {
+        const trimmed = text.trim()
+        if (trimmed === '') return { kind: 'clear' }
+        return trimmed === 'keep' ? { kind: 'set', value: true } : undefined
+      },
+    }
+    const KeepTabsField = selectField('keepTabs', 'chrome-cdp-config-keep-tabs', 'default',
+      (state, t) => ({ choices: [{ value: 'keep', label: t('config.keepTabs.keep') }] }))
     const toolCallTimeoutMsField = {
       field: 'toolCallTimeoutMs',
       format: timeoutBase.format,
@@ -470,6 +504,8 @@ window.__ModuleLoader__.load({
               statusRow(t('status.approvalPolicy'), String(state.approvalPolicy ?? '—')),
               typeof state.readOnlyToolCount === 'number' ? statusRow(t('status.readOnlyToolCount'), String(state.readOnlyToolCount)) : null,
               typeof state.autoApproveToolCount === 'number' ? statusRow(t('status.autoApproveToolCount'), String(state.autoApproveToolCount)) : null,
+              state.tabGroupTitle === undefined ? null : statusRow(t('status.tabGroupTitle'), String(state.tabGroupTitle)),
+              typeof state.keepTabs === 'boolean' ? statusRow(t('status.keepTabs'), state.keepTabs ? t('status.keepTabsYes') : t('status.keepTabsNo')) : null,
               state.serverEntry ? statusRow(t('status.serverEntry'), String(state.serverEntry)) : null,
               statusRow(t('status.exclusive'), state.exclusive ? t('status.exclusiveYes') : t('status.exclusiveNo'))))
     }
@@ -515,6 +551,9 @@ window.__ModuleLoader__.load({
             stateLabel: state.secretConfigured ? t('config.secretSet') : t('config.secretUnset'),
             onEdit: (text) => { edit('extensionToken', text) },
           }),
+          // The bridge settings exist only in extension-wsl mode.
+          modeLegality(state).mode === 'extension-wsl' ? h(TabGroupTitleField, { t, ...fieldProps }) : null,
+          modeLegality(state).mode === 'extension-wsl' ? h(KeepTabsField, { t, ...fieldProps }) : null,
           h(EndpointField, { t, ...fieldProps }),
           h(ChannelField, { t, ...fieldProps }),
           h(ApprovalPolicyField, { t, ...fieldProps }),
@@ -573,6 +612,8 @@ window.__ModuleLoader__.load({
         approvalPolicyField,
         readOnlyToolsField,
         autoApproveToolsField,
+        settingsTextField('tabGroupTitle'),
+        keepTabsField,
         toolCallTimeoutMsField,
       ], [{ field: 'extensionToken', write: writeSecret }])
       const formStore = model.bind(() => ({}))
@@ -585,6 +626,8 @@ window.__ModuleLoader__.load({
         approvalPolicy: model.field('approvalPolicy'),
         readOnlyTools: model.field('readOnlyTools'),
         autoApproveTools: model.field('autoApproveTools'),
+        tabGroupTitle: model.field('tabGroupTitle'),
+        keepTabs: model.field('keepTabs'),
         toolCallTimeoutMs: model.field('toolCallTimeoutMs'),
         extensionToken: model.field('extensionToken'),
         secretConfigured,

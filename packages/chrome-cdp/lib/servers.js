@@ -43,6 +43,15 @@ export const WSL_BRIDGE_MODE = 'extension-wsl'
  * given path with the connect page as the only argument.
  */
 export const EXECUTABLE_PATH_ENV = 'PLAYWRIGHT_MCP_EXECUTABLE_PATH'
+/**
+ * How the Windows Chrome files a Session's tabs: the shim turns these into
+ * the extension's own connect-page parameters (tabGroupTitle,
+ * closeTabsOnDisconnect / resumeSession - lib/wsl-bridge.sh).
+ */
+export const TAB_GROUP_TITLE_ENV = 'CHROME_CDP_WIN_TAB_GROUP_TITLE'
+export const KEEP_TABS_ENV = 'CHROME_CDP_WIN_KEEP_TABS'
+/** The shim's title when none is configured. */
+export const DEFAULT_TAB_GROUP_TITLE = 'DSH'
 // The Playwright Extension status page displays this name and tells the user
 // to put it in the MCP server's environment. It is a credential-shaped name,
 // so the host's child-env scrub (SENSITIVE_ENV_PATTERN matches TOKEN) drops an

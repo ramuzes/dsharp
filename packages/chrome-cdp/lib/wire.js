@@ -18,7 +18,7 @@
  * endpoint/channel/headless/browser/toolCallTimeoutMs) are bound at
  * activation and apply after plugin reload.
  */
-import { buildSpawn, READ_ONLY_BY_SERVER, AUTO_APPROVE_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, EXECUTABLE_PATH_ENV, WSL_BRIDGE_MODE, serverVersion } from './servers.js'
+import { buildSpawn, READ_ONLY_BY_SERVER, AUTO_APPROVE_BY_SERVER, DEFAULT_SERVER, DEFAULT_MODE, EXTENSION_TOKEN_ENV, EXECUTABLE_PATH_ENV, WSL_BRIDGE_MODE, TAB_GROUP_TITLE_ENV, KEEP_TABS_ENV, DEFAULT_TAB_GROUP_TITLE, serverVersion } from './servers.js'
 import { registerApprovalGate } from './gate.js'
 import { registerStatus } from './status.js'
 import { mountPerSession } from './mount.js'
@@ -99,6 +99,12 @@ export function wireChromeCdp(ctx, config, deps = {}) {
     if (!runnable) throw new Error(`WSL bridge shim is not executable: ${WSL_BRIDGE_SHIM} (run chmod +x on it)`)
   }
   const childEnv = bridged ? { ...configuredEnv, [EXECUTABLE_PATH_ENV]: WSL_BRIDGE_SHIM } : configuredEnv
+  // Card fields for the bridge, re-read on every call (volatile references on the host).
+  const bridgedTitle = () => {
+    const title = readVolatile(config.tabGroupTitle, undefined)
+    return typeof title === 'string' && title.trim() !== '' ? title.trim() : ''
+  }
+  const bridgedKeepTabs = () => readVolatile(config.keepTabs, false) === true
   // The extension token is a credential (Plugins-page secret control), never a
   // patch field. The child-env scrub drops any ambient PLAYWRIGHT_MCP_EXTENSION_TOKEN
   // (the name matches TOKEN), so an unset credential means the extension asks
@@ -107,7 +113,17 @@ export function wireChromeCdp(ctx, config, deps = {}) {
     const credentials = (() => { try { return ctx.get?.('credentials') } catch { return undefined } })()
     const hit = credentials === undefined ? undefined : await credentials.resolve?.(EXTENSION_TOKEN_ENV)
     const token = typeof hit?.value === 'string' ? hit.value : ''
-    return token === '' ? {} : { [EXTENSION_TOKEN_ENV]: token }
+    const child = token === '' ? {} : { [EXTENSION_TOKEN_ENV]: token }
+    if (bridged) {
+      // Resolved per mount like the token, so a title or a switch saved on
+      // the Plugins card reaches the next Session without a plugin reload.
+      // A set value overrides a same-named `env` entry (mount.js merges the
+      // resolved env over the configured one); an unset one leaves it alone.
+      const title = bridgedTitle()
+      if (title !== '') child[TAB_GROUP_TITLE_ENV] = title
+      if (bridgedKeepTabs()) child[KEEP_TABS_ENV] = '1'
+    }
+    return child
   }
   const mountOptions = {
     name: 'chrome-cdp',
@@ -137,6 +153,7 @@ export function wireChromeCdp(ctx, config, deps = {}) {
       approvalPolicy: settings.policy,
       readOnlyToolCount: settings.readOnlyTools.length,
       autoApproveToolCount: settings.autoApproveTools.length,
+      ...(bridged ? { tabGroupTitle: bridgedTitle() || DEFAULT_TAB_GROUP_TITLE, keepTabs: bridgedKeepTabs() } : {}),
       serverVersion: serverVersion(structural.server),
       serverEntry: spawn.args[0],
       exclusive: true,
