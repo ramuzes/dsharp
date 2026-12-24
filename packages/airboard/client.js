@@ -350,6 +350,8 @@ window.__ModuleLoader__.load({
       const tab = useTabInfo?.().tab
       const navRevision = tab?.navigation?.revision ?? 0
       const [tick, setTick] = React.useState(0)
+      // The deep-linked document the list was already reloaded for (once).
+      const [retriedLink, setRetriedLink] = React.useState(null)
       const [projects, setProjects] = React.useState({ phase: 'loading' })
       const [projectKey, setProjectKey] = React.useState(null)
       const [resources, setResources] = React.useState({ phase: 'idle' })
@@ -488,6 +490,10 @@ window.__ModuleLoader__.load({
         () => parseAirboardAddress(tab?.navigation?.address),
         [tab?.navigation?.address],
       )
+      // The loaded list, or null while none is ready. The deep-link effect
+      // keys on this list itself (a new one per load), not on the load phase:
+      // every reload must get a chance to reveal the addressed document.
+      const loadedList = resources.phase === 'ready' ? resources.list : null
       // A deep-linked tab follows its address: switch project when named, and
       // select and reveal the document once its list is loaded.
       React.useEffect(() => {
@@ -495,15 +501,15 @@ window.__ModuleLoader__.load({
         setProjectKey((current) => (current === target.projectKey ? current : target.projectKey))
       }, [target])
       React.useEffect(() => {
-        if (target === null || resources.phase !== 'ready') return
-        if (resources.list.some((item) => item.id === target.docId)) {
+        if (target === null || loadedList === null) return
+        if (loadedList.some((item) => item.id === target.docId)) {
           setSelectedId(target.docId)
           // A deep link names a doc in a kind that may be folded shut: drop
           // that kind from the fold so the reveal below can find its row.
           setCollapsedKinds((current) => {
             if (current === null) return current
             const next = new Set(current)
-            const kind = resources.list.find((item) => item.id === target.docId)?.kind
+            const kind = loadedList.find((item) => item.id === target.docId)?.kind
             if (kind !== undefined) next.delete(kind)
             return next
           })
@@ -511,8 +517,14 @@ window.__ModuleLoader__.load({
             document.querySelector(`[data-airboard-row="${CSS.escape(target.docId)}"]`)
               ?.scrollIntoView({ block: 'center' })
           }
+        } else if (retriedLink !== target.docId) {
+          // The addressed document is not in the loaded list: it was most
+          // likely created after the tab loaded (keepMounted tabs live long).
+          // Reload the lists once for this address; a second miss is real.
+          setRetriedLink(target.docId)
+          refresh()
         }
-      }, [target, resources.phase])
+      }, [target, loadedList, retriedLink])
       const onChangeProject = (event) => {
         setProjectKey(event.target.value)
         setSelectedId(null)
@@ -1134,12 +1146,14 @@ window.__ModuleLoader__.load({
      * Resolution is two-stage. The service's full-text search indexes only
      * titles and bodies — NOT document ids — so an id query hits only when the
      * prose happens to name the document. The authoritative fallback scans the
-     * per-project resource lists (where every id lives), reusing the lists the
-     * board tab already loaded.
+     * per-project resource lists, where every id lives. A list the board tab
+     * cached earlier is reused only for a hit: a document the agent created a
+     * moment ago is absent from it, and trusting that miss is how "not found"
+     * came up right after creating a resource.
      * @param {any} ctx - client context carrying sidebarRight.
      */
     function messageActionFace(ctx) {
-      /** Every project carrying `docId`, from cache or the list endpoints. */
+      /** Every project carrying `docId`; a cached miss triggers a fresh read. */
       const scanProjectsFor = async (docId) => {
         const found = []
         let projects = []
@@ -1150,14 +1164,16 @@ window.__ModuleLoader__.load({
           return found
         }
         for (const project of projects) {
-          let items = projectListCache.get(project.key)
-          if (items === undefined) {
+          // A cached hit is final (ids are never reused); a cached miss —
+          // including "nothing cached" — is not: read the service again.
+          let items = projectListCache.get(project.key) ?? []
+          if (!items.some((item) => item.id === docId)) {
             try {
               const list = await apiFetch(`/api/projects/${encodeURIComponent(project.key)}/resources`)
               items = Array.isArray(list) ? list : []
               projectListCache.set(project.key, items)
             } catch {
-              continue
+              items = projectListCache.get(project.key) ?? []
             }
           }
           for (const item of items) {

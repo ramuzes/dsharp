@@ -265,10 +265,10 @@ function keys(value, prefix = '') {
 }
 
 /** Render the tab body against a fetch stub this test controls. */
-async function renderBody(routes, { address } = {}) {
+async function renderBody(routes, { address, fetch: customFetch, plugin: shared } = {}) {
   const calls = []
   const signals = []
-  globalThis.fetch = async (url, init) => {
+  const routedFetch = async (url, init) => {
     const text = String(url)
     calls.push(text)
     signals.push({ url: text, signal: init?.signal })
@@ -284,7 +284,14 @@ async function renderBody(routes, { address } = {}) {
     if (route.throw !== undefined) throw route.throw
     return { ok: route.status === undefined || route.status < 400, status: route.status ?? 200, json: async () => route.body }
   }
-  const { harness, plugin } = bootPlugin()
+  // A custom fetch still reports what the body asked for through view.calls.
+  globalThis.fetch = async (url, init) => {
+    if (customFetch !== undefined) { calls.push(String(url)); return customFetch(url, init) }
+    return routedFetch(url, init)
+  }
+  // A shared plugin lets another surface (the message action) and the tab
+  // see one projectListCache, as they do in a live profile.
+  const { harness, plugin } = shared ?? bootPlugin()
   const [ctx, recorded] = makeCtx()
   withDocument(
     { createElement: () => ({ dataset: {}, textContent: '', remove() {} }), head: { append() {} } },
@@ -524,7 +531,7 @@ function bootMessageAction() {
   )
   const seat = registrations.find(({ declaration }) => declaration.name === 'conversation.chat.assistant-actions')
   assert.ok(seat, 'the assistant action seat is registered')
-  return { harness, face: seat.declaration.inject(), Component: seat.Component, opened }
+  return { harness, plugin, face: seat.declaration.inject(), Component: seat.Component, opened }
 }
 
 /** A document double whose one chat turn mentions the given text. */
@@ -948,6 +955,65 @@ test('resolution falls back to the project scan when search misses the id', asyn
     '/airboard/api/projects/CORE/resources',
     '/airboard/api/projects/OPS/resources',
   ])
+})
+
+test('resolution refetches a list the open tab cached before the document existed', async () => {
+  // Reproduction: the board tab is open (its list load fills the cache the
+  // action shares), then the agent creates ISSUE-77. The cached list predates it.
+  let coreList = RESOURCES
+  const calls = []
+  const liveFetch = async (url) => {
+    const text = String(url)
+    calls.push(text)
+    const route = {
+      '/airboard/api/projects': [{ key: 'CORE', name: 'Core' }],
+      '/airboard/api/projects/CORE/resources': coreList,
+    }[text]
+    if (route === undefined) return { ok: text.includes('/search?'), status: 200, json: async () => [] }
+    return { ok: true, status: 200, json: async () => route }
+  }
+  const action = bootMessageAction()
+  await renderBody({
+    '/airboard/api/projects': { body: [{ key: 'CORE', name: 'Core' }] },
+    '/airboard/api/projects/CORE/resources': { body: RESOURCES },
+  }, { plugin: action })
+  // From here the "service" is liveFetch, whose list now has the document.
+  globalThis.fetch = liveFetch
+  coreList = [...RESOURCES, { id: 'ISSUE-77', kind: 'ISSUE', number: 77, project_key: 'CORE', title: 'Fresh', status: 'draft', content_markdown: 'new', rev: 1, updated_at: '2026-12-24 10:00:00' }]
+  calls.length = 0
+  const hits = await action.face.resolve('ISSUE-77')
+  assert.deepEqual(hits, [{ id: 'ISSUE-77', project_key: 'CORE' }], 'a cached miss is not an answer')
+  assert.ok(calls.includes('/airboard/api/projects/CORE/resources'), 'the list is read again from the service')
+  // A cached hit needs no second read (ids are never reused).
+  calls.length = 0
+  assert.deepEqual(await action.face.resolve('ADR-2'), [{ id: 'ADR-2', project_key: 'CORE' }])
+  assert.ok(!calls.includes('/airboard/api/projects/CORE/resources'), 'a cached hit is final')
+})
+
+test('a deep link to a document missing from the loaded list refreshes the list and then selects it', async () => {
+  const fresh = { id: 'ISSUE-78', kind: 'ISSUE', number: 78, project_key: 'CORE', title: 'Fresh', status: 'draft', content_markdown: '# Fresh', rev: 1, updated_at: '2026-12-24 10:00:00' }
+  // The first list read predates the document (the tab was loaded before the
+  // agent created it); every later read includes it.
+  let listReads = 0
+  const liveFetch = async (url) => {
+    const text = String(url)
+    const coreList = (listReads += text.endsWith('/CORE/resources') ? 1 : 0) === 1 ? RESOURCES : [...RESOURCES, fresh]
+    const route = {
+      '/airboard/api/projects': [{ key: 'CORE', name: 'Core' }],
+      '/airboard/api/projects/CORE/resources': coreList,
+    }[text]
+    if (route === undefined) {
+      if (/\/(revisions|bindings|mr-bindings|worklog)$/.test(text)) return { ok: true, status: 200, json: async () => [] }
+      return { ok: false, status: 404, json: async () => ({}) }
+    }
+    return { ok: true, status: 200, json: async () => route }
+  }
+  const view = await renderBody({}, { address: 'dsh-resource://airboard/CORE/ISSUE-78', fetch: liveFetch })
+  assert.equal(listReads, 2, 'the tab reloaded the list exactly once for the unknown target')
+  await view.interact()
+  const markdown = find(view.vdom, (node) => node.type === MarkdownText)
+  assert.equal(markdown.props.text, '# Fresh', 'the deep-linked document is shown after the reload')
+  assert.equal(find(view.vdom, (node) => node.props['data-airboard-doc-id'] !== undefined).props['data-airboard-doc-id'], 'ISSUE-78')
 })
 
 test('resolution keeps only exact-id search hits across projects', async () => {
