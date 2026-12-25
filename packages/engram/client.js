@@ -16,7 +16,7 @@
  * `engram` row.
  *
  * Inject list matches the proven gitlab card exactly, including
- * 'remote.credentials': the credentials Remote namespace is its own inject
+ * 'remote:credentials': the credentials Remote namespace is its own inject
  * entry — accessing ctx.remote.credentials without it throws in the client
  * inject system, which (contained) registered nothing and made the whole
  * card disappear silently. The enum and boolean fields render as text
@@ -332,7 +332,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'],
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'],
       apply(ctx) {
         // Containment: a failed card build must register NOTHING — a dead
         // entry or a missing dictionary would blank the slot cell for the

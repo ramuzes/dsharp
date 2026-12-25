@@ -106,7 +106,7 @@ test('the plugin registers a bundle config card into plugins.bundle.config', () 
     }
     throw new Error(`unexpected require: ${name}`)
   })
-  assert.deepEqual(plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'])
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'])
 
   const registrations = []
   const ctx = {
@@ -217,7 +217,7 @@ test('the config card renders two staged fields plus a credentials-backed secret
   }
   plugin.apply(ctx)
   assert.equal(typeof card.component, 'function', 'slot register returns the card component')
-  assert.deepEqual(plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'])
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'])
 
   const hooks = { useConfig: (sel) => sel({
     writable: true, available: true, dirty: false, invalid: false, saving: false, failed: false,

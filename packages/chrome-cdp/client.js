@@ -439,7 +439,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The plugin ctx of the most recent apply. The mounted `chromeCdp`
-     * namespace is a cordis service named `remote.chromeCdp`: property
+     * namespace is a cordis service named `remote:chromeCdp`: property
      * access on a non-injected service THROWS in cordis ("cannot get
      * property ... without inject"), so every read goes through the
      * sanctioned optional lookup `ctx.get(name)` — undefined until mounted. */
@@ -447,7 +447,7 @@ window.__ModuleLoader__.load({
 
     /** Optional status namespace lookup; undefined until $mount lands. */
     const statusNs = () => {
-      try { return pluginCtx?.get?.('remote.chromeCdp') } catch { return undefined }
+      try { return pluginCtx?.get?.('remote:chromeCdp') } catch { return undefined }
     }
 
     /** Unwrap a RemoteResult ({ok, value}) or pass a raw object through. */
@@ -658,7 +658,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'],
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'],
       apply(ctx) {
         pluginCtx = ctx
         const card = buildConfigCard(ctx)

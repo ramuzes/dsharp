@@ -208,7 +208,7 @@ function applyWith(plugin, options = {}) {
       register: (declaration, component) => ({ declaration, component }),
     },
     effect: (fn) => { const dispose = fn(); captured.disposers.push(dispose); return () => {} },
-    get: (name) => name === 'remote.chromeCdp' ? options.remoteChromeCdp : undefined,
+    get: (name) => name === 'remote:chromeCdp' ? options.remoteChromeCdp : undefined,
   }
   plugin.apply(ctx)
   return captured
@@ -228,7 +228,7 @@ test('client.js loads through __ModuleLoader__ and registers the config card slo
   const fn = new Function('window', 'require', clientSource()) // executes the module body
   fn(globalThis.window, require)
   assert.equal(loaded.id, 'dsh-chrome-cdp')
-  assert.deepEqual(loaded.plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'])
+  assert.deepEqual(loaded.plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'])
   assert.equal(typeof loaded.plugin.apply, 'function')
 })
 

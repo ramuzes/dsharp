@@ -1,6 +1,6 @@
 {
   "name": "dsh-feishu-gateway",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Feishu (Lark) bot gateway for dsh: p2p messages drive bound workspace sessions; questions/approvals round-trip as interactive cards",
   "type": "module",
   "main": "index.js",
@@ -58,6 +58,6 @@
     "@deepseek-ai/dsh-typert-protocol": "0.2.3-alpha.4"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": "^0.4.0-alpha.1"
   }
 }

@@ -7,7 +7,7 @@
  * token control, and build-failure containment.
  *
  * The inject assertion pins the 0.1.2 incident: the card accessed
- * ctx.remote.credentials without declaring 'remote.credentials', the client
+ * ctx.remote.credentials without declaring 'remote:credentials', the client
  * inject system threw, containment registered NOTHING, and the whole config
  * card silently disappeared from the Plugins page.
  */
@@ -178,9 +178,9 @@ test('factory registers under the package id; inject list includes remote.creden
     }
     throw new Error(`unexpected require: ${name}`)
   })
-  // THE regression: without 'remote.credentials' here, ctx.remote.credentials
+  // THE regression: without 'remote:credentials' here, ctx.remote.credentials
   // throws in the real client inject system and the card never registers.
-  assert.deepEqual(plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'])
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'])
   assert.equal(typeof plugin.apply, 'function')
 })
 

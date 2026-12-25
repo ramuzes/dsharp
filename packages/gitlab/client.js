@@ -246,7 +246,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'],
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'],
       apply(ctx) {
         const card = buildConfigCard(ctx)
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-gitlab: dictionaries')

@@ -1199,7 +1199,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'sidebarRightTabs', 'configForms', 'sidebarRight', 'remote', 'remote.credentials'],
+      inject: ['slots', 'locale', 'sidebarRightTabs', 'configForms', 'sidebarRight', 'remote', 'remote:credentials'],
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         const card = buildConfigCard(ctx)

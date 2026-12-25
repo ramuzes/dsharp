@@ -44,7 +44,7 @@
  * - `ctx.remote.$mount` with version-1 invocation descriptors
  *   (packages/typert/protocol/src/types.ts InvocationDescriptor) — the
  *   chrome-cdp client.js:385-399 pattern. The mounted namespace is read
- *   through the sanctioned optional lookup `ctx.get('remote.roles')`;
+ *   through the sanctioned optional lookup `ctx.get('remote:roles')`;
  *   property access on a non-injected remote THROWS in cordis (the engram
  *   0.1.2 incident), so every read goes through the try/lookup helper.
  * - `remote.models.catalog()` — host `modelController` `@Remote catalog()`
@@ -52,7 +52,7 @@
  *   RemoteResult over ModelCatalog `{ default, routableProviders, groups:
  *   [{ id, name, models: [{ id, name, reasoning?: { efforts: [{ id, name }],
  *   defaultEffort } }] }], failures }` (models-remote migration in dsh 0.3.0).
- *   Consumed through the optional `remote.models` face exactly as the Web
+ *   Consumed through the optional `remote:models` face exactly as the Web
  *   GUI's own selector does (packages/client/ui-model-selection/src/client/catalog.ts:57).
  * - `remote.agentTeams.setEnabled(sessionId, enabled)` — the generated face's
  *   ONLY client method (usage precedent packages/client/ui-agent-team/src/
@@ -252,8 +252,8 @@ window.__ModuleLoader__.load({
     let pluginCtx = null
 
     /**
-     * Optional lookup of one client service by name — `remote.roles`
-     * (our mounted namespace), `remote.models` (the model catalog), and
+     * Optional lookup of one client service by name — `remote:roles`
+     * (our mounted namespace), `remote:models` (the model catalog), and
      * `sessions` (the session object layer the `/agent-role` command line is
      * admitted through). Try-guarded ctx.get: undefined when the service is absent on
      * this host, so every consumer degrades instead of throwing.
@@ -263,7 +263,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Optional roster namespace lookup; undefined until $mount lands. */
-    const rosterNs = () => optService('remote.roles')
+    const rosterNs = () => optService('remote:roles')
 
     /**
      * Await one RemoteResult-shaped call and yield its value: `{ok: true}`
@@ -323,7 +323,7 @@ window.__ModuleLoader__.load({
      * Mount this plugin's `roles` Remote namespace. Contained like the
      * chrome-cdp precedent: a failed mount must never surface as an
      * unhandled rejection in the page — the modal simply renders its
-     * unavailable line while `remote.roles` is missing.
+     * unavailable line while `remote:roles` is missing.
      * @param {any} ctx - client context carrying remote.
      * @returns {() => void} disposer for ctx.effect.
      */
@@ -389,7 +389,7 @@ window.__ModuleLoader__.load({
     function useModelRows() {
       const [catalog, setCatalog] = React.useState({ phase: 'loading' })
       React.useEffect(() => {
-        const face = optService('remote.models')
+        const face = optService('remote:models')
         if (face?.catalog === undefined) {
           setCatalog({ phase: 'degraded' })
           return undefined

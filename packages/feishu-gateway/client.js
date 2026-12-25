@@ -145,7 +145,7 @@ window.__ModuleLoader__.load({
     const DomainField = textField('domain', 'feishu-gateway-config-domain')
 
     /** The plugin ctx of the most recent apply. The mounted `feishuGateway`
-     * namespace is a cordis service named `remote.feishuGateway`: property
+     * namespace is a cordis service named `remote:feishuGateway`: property
      * access on a non-injected service THROWS in cordis ("cannot get
      * property ... without inject"), so every read goes through the
      * sanctioned optional lookup `ctx.get(name)` — undefined until mounted. */
@@ -153,7 +153,7 @@ window.__ModuleLoader__.load({
 
     /** Optional diagnostics namespace lookup; undefined until $mount lands. */
     const diagnosticsNs = () => {
-      try { return pluginCtx?.get?.('remote.feishuGateway') } catch { return undefined }
+      try { return pluginCtx?.get?.('remote:feishuGateway') } catch { return undefined }
     }
 
     /** Unwrap a RemoteResult ({ok, value}) or pass a raw object through. */
@@ -346,7 +346,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'],
+      inject: ['slots', 'locale', 'configForms', 'remote', 'remote:credentials'],
       apply(ctx) {
         pluginCtx = ctx
         const card = buildConfigCard(ctx)

@@ -243,7 +243,7 @@ function keys(value, prefix = '') {
 function makeCtx({ roster, extras, sessions: sessionsConfig } = {}) {
   const recorded = { commands: [], injects: [], registers: [], namespaces: [], mounts: [] }
   const remoteNamespaces = {}
-  for (const [name, face] of Object.entries(extras ?? {})) remoteNamespaces[`remote.${name}`] = face
+  for (const [name, face] of Object.entries(extras ?? {})) remoteNamespaces[`remote:${name}`] = face
   // The sessions fake mirrors the real contract (api/session-controller
   // src/client/sessions/session.ts): using(target, options, operation) hands
   // back a reference whose binding.session.command(line) admits one
@@ -303,7 +303,7 @@ function makeCtx({ roster, extras, sessions: sessionsConfig } = {}) {
           }
         }
         recorded.mounts.push(contribution)
-        if (roster !== null && roster !== undefined) remoteNamespaces['remote.roles'] = roster
+        if (roster !== null && roster !== undefined) remoteNamespaces['remote:roles'] = roster
         return Promise.resolve(() => {})
       },
     },

@@ -339,7 +339,7 @@ test('client.js registers one module named dsh-airboard in the factory format', 
 
 test('the factory returns a plugin injecting the documented services only', () => {
   const { plugin } = bootPlugin()
-  assert.deepEqual(plugin.inject, ['slots', 'locale', 'sidebarRightTabs', 'configForms', 'sidebarRight', 'remote', 'remote.credentials'])
+  assert.deepEqual(plugin.inject, ['slots', 'locale', 'sidebarRightTabs', 'configForms', 'sidebarRight', 'remote', 'remote:credentials'])
   assert.equal(typeof plugin.apply, 'function')
 })
 
