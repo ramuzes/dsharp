@@ -1,6 +1,6 @@
 {
   "name": "dsh-gitlab",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "GitLab tools for dsh agents: REST API + token-injected git over HTTPS, so GitLab work needs no per-call sandbox approvals",
   "type": "module",
   "main": "index.js",
@@ -44,5 +44,8 @@
     "@deepseek-ai/schemastery": "*",
     "@deepseek-ai/dsh-tools": "0.0.1-rc.1",
     "@deepseek-ai/cordis": "4.0.4"
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
   }
 }

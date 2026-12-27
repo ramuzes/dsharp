@@ -1,6 +1,6 @@
 {
   "name": "dsh-chrome-cdp",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Operate the user's real Chrome over CDP via chrome-devtools-mcp: per-Session exclusive attach, per-action approval gate, Plugins-page config card",
   "type": "module",
   "exports": {
@@ -47,5 +47,8 @@
     "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.1",
     "@deepseek-ai/schemastery": "3.18.5",
     "@deepseek-ai/cordis": "4.1.0"
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
   }
 }
