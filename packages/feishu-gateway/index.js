@@ -15,6 +15,7 @@ import { LarkClient, readConfigString, readConfigNumber } from './lib/lark-clien
 import { startGatewayTransport } from './lib/transport.js'
 import { BindingRouter } from './lib/router.js'
 import { GatewayDriver } from './lib/driver.js'
+import { bindingPathOf } from './lib/workspace-path.js'
 import { GatewayAnswerer, chatForAgent } from './lib/answerer.js'
 import { createStatusWriter, createEventLog } from './lib/status.js'
 import { logOutbound, setOutboundLogErrorSink } from './lib/outbound-log.js'
@@ -58,12 +59,18 @@ function loadSdk() {
  * validation (DomainError: "does not match its schema") once the first
  * record hit disk. activeSessionId/activeSessionTitle are optional: a
  * freshly bound chat has none, and the JSON store drops undefined keys.
+ *
+ * workspacePath is optional for the same store-shape reason. The domain
+ * validates every STORED record when it opens, and records bound on DSH 0.4.x
+ * by 0.2.4 or earlier hold no path: `Workspace.path` was already gone, so the
+ * undefined was dropped (lib/workspace-path.js). Admitting them is what lets
+ * the gateway boot; the router then re-derives the path and persists it.
  */
 export const BindingRecord = z.object({
   chatId: z.string(),
   workspaceId: z.string(),
   workspaceTitle: z.string(),
-  workspacePath: z.string(),
+  workspacePath: z.string().optional(),
   activeSessionId: z.string().optional(),
   activeSessionTitle: z.string().optional(),
   sessionHistory: z.array(z.object({ sessionId: z.string(), title: z.string() })).default([]),
@@ -249,7 +256,13 @@ async function boot(scope, resolved, status) {
 
   status.write('boot-storage')
   const persist = createDomainPersist(scope)
-  const router = new BindingRouter({ persist })
+  const router = new BindingRouter({
+    persist,
+    // A binding's path is the bound workspace's main directory
+    // (lib/workspace-path.js); never a stored `Workspace.path`, which 0.4
+    // removed.
+    pathOf: bindingPathOf(scope.workspaceRegistry),
+  })
   await router.load()
   // Own the domain handle: close it when this fiber disposes (remount safety).
   scope.effect(() => () => { void persist.close() }, 'dsh-feishu-gateway: close binding domain')

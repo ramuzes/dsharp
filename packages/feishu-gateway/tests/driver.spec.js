@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { GatewayDriver, lastAssistantText } from '../lib/driver.js'
 import { BindingRouter } from '../lib/router.js'
+import { bindingPathOf } from '../lib/workspace-path.js'
 
 /**
  * Minimal fake of the REAL host surface the driver consumes. Shapes follow
@@ -17,9 +18,12 @@ function makeCtx() {
   const createdWith = []
   const prompts = []
   const cancels = []
+  // Mirrors the DSH 0.4 record (packages/workspace/workspace/src/types.ts): a
+  // workspace names its default environment and has NO `path`. `dir` is the
+  // fake environment's own data, read through `environments.mainDirectory`.
   const workspaces = [
-    { id: 'w1', title: 'demo', path: '/tmp/demo', sessionIds: ['session-old', 'session-mid', 'session-new'] },
-    { id: 'w2', title: 'site', path: '/tmp/site', sessionIds: [] },
+    { id: 'w1', title: 'demo', defaultEnvironmentId: 'env-w1', dir: '/tmp/demo', sessionIds: ['session-old', 'session-mid', 'session-new'] },
+    { id: 'w2', title: 'site', defaultEnvironmentId: 'env-w2', dir: '/tmp/site', sessionIds: [] },
   ]
   let seq = 0
   const diffCalls = []
@@ -39,12 +43,21 @@ function makeCtx() {
     },
     workspaceRegistry: {
       list: () => workspaces,
+      // Strict like the real EnvironmentStore.mainDirectory: an unknown
+      // environment throws (environments.ts `EnvironmentUnknownError`).
+      environments: {
+        mainDirectory: id => {
+          const w = workspaces.find(x => x.defaultEnvironmentId === id)
+          if (w === undefined) throw new Error(`unknown environment ${String(id)}`)
+          return w.dir
+        },
+      },
       create: async (path, title) => {
-        const w = { id: `w${workspaces.length + 1}`, title: title ?? path, path }
+        const w = { id: `w${workspaces.length + 1}`, title: title ?? path, defaultEnvironmentId: `env-w${workspaces.length + 1}`, dir: path }
         workspaces.push(w)
         return w
       },
-      resolveByPath: async path => workspaces.find(w => w.path === path),
+      resolveByPath: async path => workspaces.find(w => w.dir === path),
       attachSession: () => {},
     },
     workspaceChanges: {
@@ -149,7 +162,9 @@ function makeDriver(ctx) {
     sendText: async (c, t) => sent.push({ type: 'text', text: t }),
     sendJson: async (c, mt, content) => sent.push({ type: mt, content }),
   }
-  const router = new BindingRouter()
+  // Wired exactly as the host does it (index.js): the router derives a
+  // binding's path from the registry, never from a stored workspace field.
+  const router = new BindingRouter({ pathOf: bindingPathOf(ctx.workspaceRegistry) })
   const driver = new GatewayDriver({
     ctx, lark, router,
     config: { commandPrefix: '/', messageChunkLimit: 8000 },
@@ -176,6 +191,10 @@ test('bare /ws lists; /ws <名称> is use semantics; unknown names say so', asyn
   const post = sent.find(s => s.type === 'post')
   assert.ok(post, 'bare /ws renders the workspace list post')
   assert.match(JSON.stringify(post.content), /demo/, 'list content present')
+  // DSH 0.4: the path column is the default environment's main directory.
+  assert.match(JSON.stringify(post.content), /\/tmp\/demo/, 'list shows the main directory')
+  assert.match(JSON.stringify(post.content), /\/tmp\/site/, 'every workspace shows its own')
+  assert.equal(JSON.stringify(post.content).includes('undefined'), false, 'no ws.path hole on 0.4')
   // /ws demo (no sub keyword) switches exactly like /ws use demo.
   await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_2', senderOpenId: 'ou_a', text: '/ws demo' })
   assert.equal((await driver.router.get('oc_1')).workspaceTitle, 'demo', 'shorthand bound the workspace')
@@ -197,6 +216,18 @@ test('task message without an active session asks for one (no auto-create)', asy
   const binding = await driver.router.get('oc_1')
   assert.equal(binding.activeSessionId.startsWith('feishu-'), true)
   assert.equal(binding.workspacePath, '/tmp/demo')
+})
+
+test('binding stores the main directory; /ws new binds the created workspace the same way', async () => {
+  const ctx = makeCtx()
+  const { driver } = makeDriver(ctx)
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_1', senderOpenId: 'ou_a', text: '/ws use site' })
+  assert.equal((await driver.router.get('oc_1')).workspacePath, '/tmp/site', 'path comes from environments.mainDirectory, not a stored field')
+  await driver.handleInbound({ kind: 'message', chatId: 'oc_1', messageId: 'om_2', senderOpenId: 'ou_a', text: '/ws new /tmp/brand Brand' })
+  const binding = await driver.router.get('oc_1')
+  assert.equal(binding.workspaceTitle, 'Brand', '/ws new created and bound the new workspace')
+  assert.equal(binding.workspacePath, '/tmp/brand', 'the created workspace resolves through its own environment')
+  assert.ok(Object.hasOwn(binding, 'workspacePath'), 'the key is written, never left undefined for the store to drop')
 })
 
 test('task message resumes a non-live bound session instead of creating one', async () => {

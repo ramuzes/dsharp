@@ -8,6 +8,57 @@ function memoryPersist() {
   return { load: async () => state, save: async s => { state = s } }
 }
 
+/** A persistence double that counts saves and starts from stored records. */
+function storedPersist(initial) {
+  const persist = { state: initial, saves: 0 }
+  persist.load = async () => persist.state
+  persist.save = async s => { persist.state = s; persist.saves++ }
+  return persist
+}
+
+test('bind without a path derives it through pathOf and stores the key', async () => {
+  const persist = memoryPersist()
+  const asked = []
+  const router = new BindingRouter({ persist, pathOf: id => { asked.push(id); return `/ws/${id}` } })
+  await router.load()
+  await router.bind('oc_1', { workspaceId: 'w1', workspaceTitle: 'demo' })
+  const b = await router.get('oc_1')
+  assert.deepEqual(asked, ['w1'])
+  assert.equal(b.workspacePath, '/ws/w1')
+  assert.ok(Object.hasOwn(b, 'workspacePath'))
+})
+
+test('a record stored without a path (DSH 0.4 x 0.2.4) is healed on load and written once', async () => {
+  // The exact on-disk shape that failed the 2026-12-31 boot: no
+  // workspacePath key at all, the optional session keys present.
+  const legacy = {
+    chatId: 'oc_44942de1ab4761f9787d9a7ac5654038', workspaceId: 'd62c1832', workspaceTitle: 'core',
+    sessionHistory: [{ sessionId: 's1', title: '' }], updatedAt: 1798523103864,
+    activeSessionId: 's1', activeSessionTitle: '',
+  }
+  const persist = storedPersist([legacy])
+  const router = new BindingRouter({ persist, pathOf: id => (id === 'd62c1832' ? '/home/ramuz/quant/core' : undefined) })
+  await router.load()
+  const b = await router.get(legacy.chatId)
+  assert.equal(b.workspacePath, '/home/ramuz/quant/core', 'path re-derived from the workspace')
+  assert.equal(b.activeSessionId, 's1', 'the rest of the record survives untouched')
+  assert.equal(persist.saves, 1, 'the healed set is persisted exactly once')
+  assert.equal(legacy.workspacePath, undefined, 'the loaded snapshot is not mutated')
+  assert.equal(persist.state[0].workspacePath, '/home/ramuz/quant/core', 'what the store receives carries the path')
+  // A second load over the healed set writes nothing.
+  const again = new BindingRouter({ persist, pathOf: () => '/home/ramuz/quant/core' })
+  await again.load()
+  assert.equal(persist.saves, 1, 'already-healed records do not trigger a save')
+})
+
+test('a binding whose workspace is gone keeps no path key instead of an undefined one', async () => {
+  const persist = storedPersist([{ chatId: 'oc_9', workspaceId: 'w-gone', workspaceTitle: 'old', sessionHistory: [], updatedAt: 1 }])
+  const router = new BindingRouter({ persist, pathOf: () => undefined })
+  await router.load()
+  const b = await router.get('oc_9')
+  assert.equal(Object.hasOwn(b, 'workspacePath'), false)
+  assert.equal(persist.saves, 0, 'nothing to heal, nothing written')
+})
 test('bind then setActive round-trips through persistence', async () => {
   const persist = memoryPersist()
   const router = new BindingRouter({ persist })

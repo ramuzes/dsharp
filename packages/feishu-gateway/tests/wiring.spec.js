@@ -152,6 +152,70 @@ test('stored binding records with absent optional fields validate (DomainError r
   // A record WITH the active session set still validates.
   const full = BindingRecord.parse({ ...stored, activeSessionId: 's1', activeSessionTitle: 't' })
   assert.equal(full.activeSessionId, 's1')
+  // The 2026-12-31 boot failure: a record bound on DSH 0.4.x by 0.2.4 holds
+  // NO workspacePath (Workspace.path was gone; the store dropped undefined).
+  // The domain parses this at open, so the schema must admit it.
+  const { workspacePath: _dropped, ...legacy } = stored
+  const healed = BindingRecord.parse(legacy)
+  assert.equal(healed.workspaceId, stored.workspaceId)
+  assert.equal(Object.hasOwn(healed, 'workspacePath'), false, 'the absent key stays absent')
+  // Still a string when present: a wrong type is refused, not coerced.
+  assert.throws(() => BindingRecord.parse({ ...stored, workspacePath: 7 }))
+})
+
+test('boot opens a domain holding a path-less record, heals it, and reaches transport-started', async () => {
+  // End-to-end for the 2026-12-31 boot failure: the stored table returns the
+  // path-less record; boot must neither fail nor leave it unhealed.
+  const puts = []
+  const base = makeCtx({ secret: 'sec' })
+  const records = {
+    oc_44942de1: { chatId: 'oc_44942de1', workspaceId: 'w-core', workspaceTitle: 'core', sessionHistory: [], updatedAt: 1 },
+  }
+  base.storageDomain = {
+    // Strict like the real domain (storage-domain/src/index.ts:126): `open`
+    // parses EVERY stored record against the table's value schema and throws
+    // before the plugin can touch anything. Writes are not validated there,
+    // which is how the path-less record reached disk in the first place.
+    open: async (spec) => {
+      for (const record of Object.values(records)) spec.tables.bindings.valueSchema.parse(record)
+      return {
+        table: () => ({
+          keys: () => Object.keys(records),
+          get: key => records[key],
+          put: async (key, record) => { records[key] = record; puts.push({ key, record }) },
+          delete: async (key) => { delete records[key] },
+        }),
+        close: async () => {},
+      }
+    },
+  }
+  // DSH 0.4 registry shape: no Workspace.path (lib/workspace-path.js).
+  base.workspaceRegistry = {
+    list: () => [{ id: 'w-core', title: 'core', defaultEnvironmentId: 'env-core', sessionIds: [] }],
+    environments: {
+      mainDirectory: id => {
+        if (id !== 'env-core') throw new Error(`unknown environment ${String(id)}`)
+        return '/home/ramuz/quant/core'
+      },
+    },
+    resolveByPath: async () => undefined,
+    attachSession: () => {},
+  }
+  const { setSdkForTests } = await import('../index.js')
+  setSdkForTests({
+    Client: class { constructor() { this.im = { v1: { message: { async create() {}, async reply() {} } } } } },
+    WSClient: class { async start() {} },
+    EventDispatcher: class { constructor() {} register(map) { return map } },
+    LoggerLevel: { info: 'info' },
+  })
+  apply(base, { appId: 'cli_x', appSecretEnv: 'FEISHU_APP_SECRET', domain: 'https://open.feishu.cn', commandPrefix: '/', messageChunkLimit: 8000 })
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setImmediate(resolve))
+  const status = JSON.parse(readFileSync(statusFile(), 'utf8'))
+  assert.notEqual(status.stage, 'boot-failed', `boot must survive the legacy record; got ${JSON.stringify(status)}`)
+  assert.equal(status.stage, 'transport-started')
+  assert.equal(puts.length, 1, 'the healed set is written back once')
+  assert.equal(puts[0].record.workspacePath, '/home/ramuz/quant/core', 'healed from the default environment')
 })
 
 test('package.json declares the runtime SDK dependency and bundle patch', () => {

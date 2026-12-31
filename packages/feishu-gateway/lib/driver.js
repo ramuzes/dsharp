@@ -37,6 +37,7 @@ import { parseCommand, guardDecision, translateGuardError, HELP_TEXT } from './c
 import { formatAndSendText, buildStatusCard, renderChangesCard, renderDiffMessage, renderDiffBody, buildPostContent } from './formatter.js'
 import { readStatus, readEvents } from './status.js'
 import { logOutbound } from './outbound-log.js'
+import { workspaceMainDirectory } from './workspace-path.js'
 
 /** Text blocks of one assistant message, joined. */
 function assistantTextOf(message) {
@@ -157,7 +158,8 @@ export class GatewayDriver {
     // Bare /ws falls through to the list — same default as /session: the
     // list is the command's home screen.
     if (cmd.sub === undefined) {
-      const list = this.ctx.workspaceRegistry.list().map(w => `- **${w.title}**（\`${w.path}\`）`).join('\n')
+      const { workspaceRegistry } = this.ctx
+      const list = workspaceRegistry.list().map(w => `- **${w.title}**（\`${workspaceMainDirectory(workspaceRegistry, w)}\`）`).join('\n')
       return void this.lark.sendJson(chatId, 'post', buildPostContent(`工作区：\n${list}`))
     }
     if (cmd.sub === 'use' || (cmd.sub !== 'new' && cmd.sub !== undefined)) {
@@ -167,7 +169,8 @@ export class GatewayDriver {
       const title = cmd.sub === 'use' ? cmd.args[0] : cmd.sub
       const ws = this.ctx.workspaceRegistry.list().find(w => w.title === title || w.id === title)
       if (ws === undefined) return void this.lark.sendText(chatId, `没有叫「${title ?? ''}」的工作区，/ws 看看。`)
-      await this.router.bind(chatId, { workspaceId: ws.id, workspaceTitle: ws.title, workspacePath: ws.path })
+      // No path here: the router takes the workspace's main directory itself.
+      await this.router.bind(chatId, { workspaceId: ws.id, workspaceTitle: ws.title })
       return void this.sendStatus(chatId)
     }
     const path = cmd.args[0]
@@ -175,7 +178,7 @@ export class GatewayDriver {
     const guard = guardDecision({ running: await this.isRunning(chatId) })
     if (!guard.allowed) return void this.lark.sendText(chatId, guard.reason)
     const ws = await this.ctx.workspaceRegistry.create(path, cmd.args[1])
-    await this.router.bind(chatId, { workspaceId: ws.id, workspaceTitle: ws.title, workspacePath: ws.path })
+    await this.router.bind(chatId, { workspaceId: ws.id, workspaceTitle: ws.title })
     return void this.sendStatus(chatId)
   }
 

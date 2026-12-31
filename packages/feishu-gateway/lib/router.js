@@ -8,12 +8,16 @@
 const HISTORY_LIMIT = 10
 
 export class BindingRouter {
-  /** @param {{ persist?: { load(): Promise<any>, save(state: any): Promise<void> } }} [options] */
-  constructor({ persist } = {}) {
+  /**
+   * @param {{ persist?: { load(): Promise<any>, save(state: any): Promise<void> }, pathOf?: (workspaceId: string) => string | undefined }} [options]
+   *   pathOf derives a workspace's main directory for a binding that carries none.
+   */
+  constructor({ persist, pathOf } = {}) {
     this.persist = persist ?? {
       load: async () => undefined,
       save: async () => {},
     }
+    this.pathOf = pathOf
     /** @type {Map<string, any>} */
     this.bindings = new Map()
   }
@@ -21,8 +25,16 @@ export class BindingRouter {
   async load() {
     const state = await this.persist.load()
     if (Array.isArray(state)) {
-      for (const b of state) if (b?.chatId) this.bindings.set(b.chatId, b)
+      for (const b of state) if (b?.chatId) this.bindings.set(b.chatId, { ...b })
     }
+    // Heal records stored without a path (bound on DSH 0.4.x by 0.2.4 or
+    // earlier, lib/workspace-path.js): the schema admitted them at open; give
+    // each its workspace's main directory and write the healed set once.
+    let healed = false
+    for (const b of this.bindings.values()) {
+      if (b.workspacePath === undefined && this.fillPath(b)) healed = true
+    }
+    if (healed) await this.save()
   }
 
   async save() {
@@ -32,20 +44,35 @@ export class BindingRouter {
   /** The binding for one chat, or undefined. */
   async get(chatId) { return this.bindings.get(chatId) }
 
+  /**
+   * Give one binding its workspace's main directory when it has none.
+   * @returns {boolean} whether the binding changed.
+   */
+  fillPath(binding) {
+    const path = this.pathOf?.(binding.workspaceId)
+    if (path === undefined) return false
+    binding.workspacePath = path
+    return true
+  }
+
   /** Create or replace the workspace binding of one chat. */
   async bind(chatId, { workspaceId, workspaceTitle, workspacePath }) {
     const existing = this.bindings.get(chatId)
     // Omit absent optional keys instead of writing undefined: the JSON store
     // drops undefined anyway, and an explicit undefined would resurface as a
     // missing required key if the schema ever regressed.
-    this.bindings.set(chatId, {
+    const binding = {
       chatId,
       workspaceId,
       workspaceTitle,
-      workspacePath,
       sessionHistory: existing?.sessionHistory ?? [],
       updatedAt: Date.now(),
-    })
+    }
+    // The caller's path wins; otherwise the workspace's main directory
+    // (lib/workspace-path.js) — never `undefined`, which the store drops.
+    if (workspacePath !== undefined) binding.workspacePath = workspacePath
+    else this.fillPath(binding)
+    this.bindings.set(chatId, binding)
     await this.save()
   }
 

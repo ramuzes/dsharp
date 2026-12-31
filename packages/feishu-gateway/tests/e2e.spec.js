@@ -64,9 +64,16 @@ function makeWorld() {
       },
     },
     workspaceRegistry: {
-      // 12 owned sessions: enough for two 10-per-page list pages.
-      list: () => [{ id: 'w1', title: 'demo', path: '/tmp/demo', sessionIds: Array.from({ length: 12 }, (_, i) => `feishu-s${String(11 - i).padStart(2, '0')}`) }],
-      resolveByPath: async path => ({ id: 'w1', title: 'demo', path }),
+      // 12 owned sessions: enough for two 10-per-page list pages. DSH 0.4
+      // shape: no `path`; the directory lives on the default environment.
+      list: () => [{ id: 'w1', title: 'demo', defaultEnvironmentId: 'env-w1', sessionIds: Array.from({ length: 12 }, (_, i) => `feishu-s${String(11 - i).padStart(2, '0')}`) }],
+      environments: {
+        mainDirectory: id => {
+          if (id !== 'env-w1') throw new Error(`unknown environment ${String(id)}`)
+          return '/tmp/demo'
+        },
+      },
+      resolveByPath: async () => ({ id: 'w1', title: 'demo', defaultEnvironmentId: 'env-w1' }),
       attachSession: () => {},
     },
     agentDefaultModel: { currentSelection: () => ({ provider: 'zai-coding-cn', model: 'glm-5.3' }) },

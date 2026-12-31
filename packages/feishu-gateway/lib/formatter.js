@@ -87,7 +87,9 @@ function card(headerTitle, elements) {
 /** Current-binding status card. */
 export function buildStatusCard(state) {
   const lines = [
-    `**工作区**：${state.workspaceTitle}（\`${state.workspacePath}\`）`,
+    // The path is absent while the bound workspace is gone (lib/router.js
+    // `pathOf`): name the workspace alone rather than print `undefined`.
+    `**工作区**：${state.workspaceTitle}${state.workspacePath === undefined ? '' : `（\`${state.workspacePath}\`）`}`,
     `**会话**：${state.sessionTitle}（\`${state.sessionId}\`）`,
     `**模型**：${state.model}${state.modelPending ? '（下一回合生效）' : ''}`,
     `**状态**：${state.running ? '运行中 🟢' : '空闲 ⚪'}`,
